@@ -9,18 +9,18 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
+    text: '#f8f3df',
+    background: '#061116',
+    backgroundElement: 'rgba(255,255,255,0.08)',
+    backgroundSelected: 'rgba(255,206,84,0.2)',
+    textSecondary: 'rgba(248,243,223,0.68)',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    text: '#f8f3df',
+    background: '#061116',
+    backgroundElement: 'rgba(255,255,255,0.08)',
+    backgroundSelected: 'rgba(255,206,84,0.2)',
+    textSecondary: 'rgba(248,243,223,0.68)',
   },
 } as const;
 
@@ -59,6 +59,35 @@ export const Spacing = {
   four: 24,
   five: 32,
   six: 64,
+} as const;
+
+export const OpenAqiTokens = {
+  color: {
+    ink: '#f8f3df',
+    muted: 'rgba(248,243,223,0.64)',
+    faint: 'rgba(248,243,223,0.36)',
+    canvas: '#061116',
+    glass: 'rgba(255,255,255,0.09)',
+    glassStrong: 'rgba(255,255,255,0.16)',
+    border: 'rgba(255,255,255,0.14)',
+    amber: '#f6c445',
+    cream: '#fff0b0',
+    teal: '#1ec7b7',
+    navy: '#061116',
+    danger: '#ff6b35',
+    success: '#35d67a',
+  },
+  radius: {
+    sm: 10,
+    md: 16,
+    lg: 24,
+    xl: 34,
+  },
+  motion: {
+    slow: 9000,
+    medium: 650,
+    fast: 220,
+  },
 } as const;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;

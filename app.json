@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "openaqi-india",
+    "name": "OpenAQI India",
     "slug": "openaqi-india",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -28,7 +28,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#061116",
           "android": {
             "image": "./assets/images/splash-icon.png",
             "imageWidth": 76

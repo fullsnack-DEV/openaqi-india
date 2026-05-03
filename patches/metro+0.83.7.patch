@@ -1,0 +1,23 @@
+diff --git a/node_modules/metro/src/node-haste/DependencyGraph.js b/node_modules/metro/src/node-haste/DependencyGraph.js
+index 8222d8c..633a9cf 100644
+--- a/node_modules/metro/src/node-haste/DependencyGraph.js
++++ b/node_modules/metro/src/node-haste/DependencyGraph.js
+@@ -197,6 +197,18 @@ class DependencyGraph extends _events.default {
+     return (0, _nullthrows.default)(this._fileSystem).getAllFiles();
+   }
+   async getOrComputeSha1(mixedPath) {
++    // react-native-worklets bundle mode: ephemeral modules under `.worklets/`
++    // are not indexed in time — see https://docs.swmansion.com/react-native-worklets/docs/bundleMode/setup
++    if (mixedPath.includes("react-native-worklets/.worklets/")) {
++      const { createHash } = require("crypto");
++      const stamp =
++        typeof performance !== "undefined" && performance.now
++          ? performance.now().toString()
++          : Date.now().toString();
++      return {
++        sha1: createHash("sha1").update(stamp).digest("hex"),
++      };
++    }
+     const result = await this._fileSystem.getOrComputeSha1(mixedPath);
+     if (!result || !result.sha1) {
+       throw new Error(`Failed to get the SHA-1 for: ${mixedPath}.
