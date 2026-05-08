@@ -8,6 +8,12 @@ export type OpenMeteoCurrent = {
   interval?: number;
   weather_code: number;
   is_day?: number;
+  /** 0–100 % total cloud cover when requested */
+  cloud_cover?: number;
+  /** mm (last hour) */
+  precipitation?: number;
+  /** mm (last hour) */
+  rain?: number;
   temperature_2m?: number;
   relative_humidity_2m?: number;
   /** m/s when wind_speed_unit=ms */
@@ -30,7 +36,7 @@ export async function fetchOpenMeteoCurrent(
     latitude: String(lat),
     longitude: String(lon),
     current:
-      "weather_code,is_day,temperature_2m,relative_humidity_2m,wind_speed_10m",
+      "weather_code,is_day,cloud_cover,precipitation,rain,temperature_2m,relative_humidity_2m,wind_speed_10m",
     wind_speed_unit: "ms",
   });
   const url = `${BASE}?${params.toString()}`;

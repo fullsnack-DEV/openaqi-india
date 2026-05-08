@@ -5,6 +5,7 @@ import type { StationReading, WeatherCondition } from "./types";
 
 /** Strong breeze — m/s (Open-Meteo with wind_speed_unit=ms). */
 const WIND_STRONG_MS = 10.5;
+const RAIN_PRESENT_MM = 0.05;
 
 function precipConditionFromCode(code: number): WeatherCondition | null {
   if (
@@ -22,6 +23,23 @@ function precipConditionFromCode(code: number): WeatherCondition | null {
     (code >= 80 && code <= 82) ||
     (code >= 95 && code <= 99)
   ) {
+    return "rain";
+  }
+  return null;
+}
+
+function precipConditionFromCurrent(
+  current: NonNullable<OpenMeteoForecastResponse["current"]>,
+): WeatherCondition | null {
+  const fromCode = precipConditionFromCode(current.weather_code);
+  if (fromCode) {
+    return fromCode;
+  }
+
+  // API rain/precip catches light/sudden showers even if weather code lags.
+  const rainMm = current.rain ?? 0;
+  const precipMm = current.precipitation ?? 0;
+  if (rainMm >= RAIN_PRESENT_MM || precipMm >= RAIN_PRESENT_MM) {
     return "rain";
   }
   return null;
@@ -46,7 +64,7 @@ export function weatherConditionFromOpenMeteo(
   const code = cur.weather_code;
   const wind = cur.wind_speed_10m ?? 0;
 
-  const precip = precipConditionFromCode(code);
+  const precip = precipConditionFromCurrent(cur);
   if (precip) {
     return precip;
   }
@@ -83,7 +101,7 @@ export function mergeAtmosphereCondition(
   }
 
   const cur = openMeteo.current;
-  const precip = precipConditionFromCode(cur.weather_code);
+  const precip = precipConditionFromCurrent(cur);
   if (precip) {
     return precip;
   }

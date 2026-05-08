@@ -1,17 +1,28 @@
-import { Tabs, TabList, TabSlot, TabTrigger, TabTriggerSlotProps } from 'expo-router/ui';
-import { Activity, Building2, MapPin, MoreHorizontal } from 'lucide-react-native';
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import {
+    TabList,
+    Tabs,
+    TabSlot,
+    TabTrigger,
+    TabTriggerSlotProps,
+} from "expo-router/ui";
+import {
+    Activity,
+    Building2,
+    MapPin,
+    MoreHorizontal,
+} from "lucide-react-native";
+import React from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 
-import { AppText } from './openaqi/app-text';
+import { AppText } from "./openaqi/app-text";
 
-import { OpenAqiTokens } from '@/constants/theme';
+import { OpenAqiTokens } from "@/constants/theme";
 
 const TABS = [
-  { name: 'nearby', href: '/', label: 'Nearby', icon: MapPin },
-  { name: 'cities', href: '/cities', label: 'Cities', icon: Building2 },
-  { name: 'trends', href: '/trends', label: 'Trends', icon: Activity },
-  { name: 'more', href: '/more', label: 'More', icon: MoreHorizontal },
+  { name: "nearby", href: "/", label: "Nearby", icon: MapPin },
+  { name: "cities", href: "/cities", label: "Cities", icon: Building2 },
+  { name: "trends", href: "/trends", label: "Trends", icon: Activity },
+  { name: "more", href: "/more", label: "More", icon: MoreHorizontal },
 ] as const;
 
 export default function AppTabs() {
@@ -40,12 +51,17 @@ function TabButton({
   label: string;
   Icon: typeof MapPin;
 }) {
-  const color = isFocused ? OpenAqiTokens.color.amber : OpenAqiTokens.color.faint;
+  const color = isFocused
+    ? OpenAqiTokens.color.amber
+    : OpenAqiTokens.color.faint;
 
   return (
     <Pressable {...props} style={styles.tabButton}>
       <Icon color={color} size={20} strokeWidth={isFocused ? 2.6 : 2} />
-      <AppText variant="caption" style={[styles.tabText, isFocused && styles.tabTextActive]}>
+      <AppText
+        variant="caption"
+        style={[styles.tabText, isFocused && styles.tabTextActive]}
+      >
         {label}
       </AppText>
       {isFocused ? <View style={styles.activeLine} /> : null}
@@ -55,37 +71,37 @@ function TabButton({
 
 const styles = StyleSheet.create({
   slot: {
-    height: '100%',
+    height: "100%",
   },
   tabList: {
-    position: 'absolute',
+    position: "absolute",
     left: 18,
     right: 18,
     bottom: 22,
     height: 62,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: OpenAqiTokens.color.border,
-    backgroundColor: 'rgba(6,17,22,0.78)',
+    backgroundColor: "rgba(6,17,22,0.78)",
     borderRadius: 26,
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-around",
+    alignItems: "center",
   },
   tabButton: {
     flex: 1,
     height: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     gap: 3,
   },
   tabText: {
-    fontWeight: '700',
+    fontWeight: "700",
   },
   tabTextActive: {
     color: OpenAqiTokens.color.ink,
   },
   activeLine: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 2,
     width: 28,
     height: 2,

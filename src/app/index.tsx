@@ -22,8 +22,11 @@ import {
     isStale,
 } from "@/domain/aqi";
 import { mergeAtmosphereCondition } from "@/domain/open-meteo-weather";
-import { useDisplayWeatherCondition } from "@/hooks/use-display-weather-condition";
+import { useAtmospherePresentation } from "@/hooks/use-atmosphere-presentation";
+import { useIsNight } from "@/hooks/use-is-night";
 import { useRotatingAirCopy } from "@/hooks/use-rotating-air-copy";
+
+const DAY_CLOUD_TEXT_COLOR = "#122a3a";
 
 export default function NearbyScreen() {
   const stationsQuery = useLatestStationsQuery();
@@ -40,7 +43,13 @@ export default function NearbyScreen() {
     () => mergeAtmosphereCondition(station, openMeteoQuery.data),
     [station, openMeteoQuery.data],
   );
-  const condition = useDisplayWeatherCondition(mergedCondition);
+  const atmosphere = useAtmospherePresentation(
+    mergedCondition,
+    openMeteoQuery.data,
+  );
+  const condition = atmosphere.condition;
+  const isNight = useIsNight(station?.lat ?? null, station?.lon ?? null);
+  const dayCloudInkMode = condition === "haze" && !isNight;
   const stationName = getStationName(station);
   const copy = useRotatingAirCopy(condition, aqi?.category);
   const updated = station?.last_seen
@@ -57,7 +66,7 @@ export default function NearbyScreen() {
   return (
     <Screen
       aqiCategory={aqi?.category ?? null}
-      condition={condition}
+      atmosphere={atmosphere}
       latitude={station?.lat ?? null}
       longitude={station?.lon ?? null}
       style={styles.screen}
@@ -65,29 +74,47 @@ export default function NearbyScreen() {
     >
       <View style={styles.topRow}>
         <View style={styles.location}>
-          <MapPin color={OpenAqiTokens.color.ink} size={17} />
-          <AppText variant="bodyStrong">{station?.city ?? "Barmer"}</AppText>
+          <MapPin
+            color={dayCloudInkMode ? DAY_CLOUD_TEXT_COLOR : OpenAqiTokens.color.ink}
+            size={17}
+          />
+          <AppText
+            variant="bodyStrong"
+            style={dayCloudInkMode ? styles.dayCloudText : null}
+          >
+            {station?.city ?? "Barmer"}
+          </AppText>
         </View>
         <Pressable style={styles.iconButton} hitSlop={12}>
-          <Bell color={OpenAqiTokens.color.ink} size={20} />
+          <Bell
+            color={dayCloudInkMode ? DAY_CLOUD_TEXT_COLOR : OpenAqiTokens.color.ink}
+            size={20}
+          />
         </Pressable>
       </View>
 
       <View style={styles.heroCopy}>
         <AnimatedHeroCopy
           headline={copy.headline}
+          inkMode={dayCloudInkMode}
           subline={copy.subline}
           highlight={copy.highlight}
         />
       </View>
 
       <View style={styles.aqiBlock}>
-        <AqiNumber aqi={aqi} rainInteractive={condition === "rain"} />
+        <AqiNumber
+          aqi={aqi}
+          heatInteractive={condition === "heat"}
+          rainInteractive={condition === "rain"}
+          snowInteractive={condition === "snow"}
+          tempCelsius={station?.temp ?? null}
+        />
         <AppText variant="bodyStrong" style={styles.health}>
           {aqi?.message ?? "Waiting for verified station data."}
         </AppText>
         <AppText variant="caption">
-          PM2.5 leads ·{" "}
+          {aqi?.label ?? "Pollutant"} leads ·{" "}
           {station?.temp == null ? "--" : `${station.temp.toFixed(0)}°C`} · Wind{" "}
           {station?.ws == null ? "--" : `${(station.ws * 3.6).toFixed(0)} km/h`}
         </AppText>
@@ -166,5 +193,8 @@ const styles = StyleSheet.create({
   },
   sourceText: {
     flex: 1,
+  },
+  dayCloudText: {
+    color: DAY_CLOUD_TEXT_COLOR,
   },
 });

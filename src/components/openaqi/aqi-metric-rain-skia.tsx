@@ -38,6 +38,7 @@ type MetricRainProps = {
   width: number;
   height: number;
   active: boolean;
+  mode?: "rain" | "snow";
   digitHitRect: DigitHitRect | null;
   /**
    * Canvas is laid out this many px above the metric row so streaks start higher and
@@ -47,11 +48,14 @@ type MetricRainProps = {
 };
 
 type SimDrop = {
+  bounces: number;
+  driftPhase: number;
   x: number;
   y: number;
   vx: number;
   vy: number;
   len: number;
+  r: number;
   sw: number;
   alpha: number;
 };
@@ -105,7 +109,19 @@ type PhysParams = {
   vxJitter: number;
 };
 
-function buildPhysicsParams(rain: RainAtmosphereSync | null): PhysParams {
+function buildPhysicsParams(
+  rain: RainAtmosphereSync | null,
+  mode: "rain" | "snow",
+): PhysParams {
+  if (mode === "snow") {
+    return {
+      grav: 120,
+      shear: 0,
+      vxJitter: 36,
+      vyBase: 170,
+      vySpread: 70,
+    };
+  }
   if (rain) {
     const vy = (rain.screenHeight * 1000) / ATMOSPHERE_RAIN_MS;
     return {
@@ -126,15 +142,24 @@ function buildPhysicsParams(rain: RainAtmosphereSync | null): PhysParams {
   };
 }
 
-function spawnDropJs(w: number, spreadDepth: number, p: PhysParams): SimDrop {
+function spawnDropJs(
+  w: number,
+  spreadDepth: number,
+  p: PhysParams,
+  mode: "rain" | "snow",
+): SimDrop {
   const vy = p.vyBase + (Math.random() - 0.5) * p.vySpread;
   const shearVx =
     p.shear !== 0 ? vy * p.shear * (0.68 + Math.random() * 0.72) : 0;
   const vx = shearVx + (Math.random() - 0.5) * p.vxJitter;
+  const isSnow = mode === "snow";
   return {
-    alpha: 0.24 + Math.random() * 0.26,
-    len: 9 + Math.random() * 12,
-    sw: 0.68 + Math.random() * 0.52,
+    alpha: isSnow ? 0.28 + Math.random() * 0.3 : 0.24 + Math.random() * 0.26,
+    bounces: 0,
+    driftPhase: Math.random() * Math.PI * 2,
+    len: isSnow ? 0 : 9 + Math.random() * 12,
+    r: isSnow ? 0.9 + Math.random() * 1.9 : 0,
+    sw: isSnow ? 0 : 0.68 + Math.random() * 0.52,
     vx,
     vy,
     x: Math.random() * w,
@@ -142,10 +167,15 @@ function spawnDropJs(w: number, spreadDepth: number, p: PhysParams): SimDrop {
   };
 }
 
-function initSim(w: number, h: number, p: PhysParams): SimState {
+function initSim(
+  w: number,
+  h: number,
+  p: PhysParams,
+  mode: "rain" | "snow",
+): SimState {
   const drops: SimDrop[] = [];
   for (let i = 0; i < MAX_DROPS; i += 1) {
-    drops.push(spawnDropJs(w, h + 120, p));
+    drops.push(spawnDropJs(w, h + 120, p, mode));
   }
   const scatters: SimScatter[] = Array.from({ length: MAX_SCATTER }, () => ({
     life: 0,
@@ -182,9 +212,11 @@ function RippleRing({
 
 function PhysDropLine({
   index,
+  mode,
   sim,
 }: {
   index: number;
+  mode: "rain" | "snow";
   sim: SharedValue<SimState>;
 }) {
   const p1 = useDerivedValue(() => {
@@ -218,6 +250,80 @@ function PhysDropLine({
 
   const sw = useDerivedValue(() => sim.value.drops[index]?.sw ?? 0);
   const sw2 = useDerivedValue(() => (sim.value.drops[index]?.sw ?? 0) * 2);
+  const cx = useDerivedValue(() => sim.value.drops[index]?.x ?? -300);
+  const cy = useDerivedValue(() => sim.value.drops[index]?.y ?? -300);
+  const r = useDerivedValue(() => sim.value.drops[index]?.r ?? 0);
+  const rHalo = useDerivedValue(() => r.value * 1.75);
+  const arm = useDerivedValue(() => {
+    const d = sim.value.drops[index];
+    if (!d) {
+      return 0;
+    }
+    const twinkle = 0.8 + Math.sin(d.y * 0.045 + d.driftPhase) * 0.2;
+    return r.value * (1.15 + twinkle * 0.8);
+  });
+  const thin = useDerivedValue(() => Math.max(0.28, r.value * 0.26));
+  const xh1 = useDerivedValue(() => cx.value - arm.value);
+  const xh2 = useDerivedValue(() => cx.value + arm.value);
+  const yh = cy;
+  const xv = cx;
+  const yv1 = useDerivedValue(() => cy.value - arm.value);
+  const yv2 = useDerivedValue(() => cy.value + arm.value);
+  const xd1 = useDerivedValue(() => cx.value - arm.value * 0.72);
+  const xd2 = useDerivedValue(() => cx.value + arm.value * 0.72);
+  const yd1 = useDerivedValue(() => cy.value - arm.value * 0.72);
+  const yd2 = useDerivedValue(() => cy.value + arm.value * 0.72);
+  const snowH1 = useDerivedValue(() => vec(xh1.value, yh.value));
+  const snowH2 = useDerivedValue(() => vec(xh2.value, yh.value));
+  const snowV1 = useDerivedValue(() => vec(xv.value, yv1.value));
+  const snowV2 = useDerivedValue(() => vec(xv.value, yv2.value));
+  const snowD1 = useDerivedValue(() => vec(xd1.value, yd1.value));
+  const snowD2 = useDerivedValue(() => vec(xd2.value, yd2.value));
+  const snowThin = useDerivedValue(() => thin.value * 0.9);
+  const snowCoreR = useDerivedValue(() => r.value * 0.58);
+  const flake = useDerivedValue(() => {
+    const d = sim.value.drops[index];
+    const a = d ? d.alpha : 0;
+    return `rgba(246, 251, 255, ${a})`;
+  });
+  const flakeRim = useDerivedValue(() => {
+    const d = sim.value.drops[index];
+    const a = d ? d.alpha * 0.4 : 0;
+    return `rgba(208, 228, 248, ${a})`;
+  });
+
+  if (mode === "snow") {
+    return (
+      <Group>
+        <Circle cx={cx} cy={cy} r={rHalo} color={flakeRim} />
+        <Line
+          color={flake}
+          p1={snowH1}
+          p2={snowH2}
+          strokeCap="round"
+          strokeWidth={thin}
+          style="stroke"
+        />
+        <Line
+          color={flake}
+          p1={snowV1}
+          p2={snowV2}
+          strokeCap="round"
+          strokeWidth={thin}
+          style="stroke"
+        />
+        <Line
+          color={flakeRim}
+          p1={snowD1}
+          p2={snowD2}
+          strokeCap="round"
+          strokeWidth={snowThin}
+          style="stroke"
+        />
+        <Circle cx={cx} cy={cy} r={snowCoreR} color={flake} />
+      </Group>
+    );
+  }
 
   return (
     <Group>
@@ -278,13 +384,14 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
   width,
   height,
   active,
+  mode = "rain",
   digitHitRect,
   bleedTop = 0,
 }: MetricRainProps) {
   const rainAtmosphere = useRainAtmosphereSync();
-  const physicsSV = useSharedValue<PhysParams>(buildPhysicsParams(null));
+  const physicsSV = useSharedValue<PhysParams>(buildPhysicsParams(null, mode));
   const sim = useSharedValue<SimState>(
-    initSim(width, height, buildPhysicsParams(null)),
+    initSim(width, height, buildPhysicsParams(null, mode), mode),
   );
   const layoutSV = useSharedValue<LayoutWorklet>({
     active: 0,
@@ -340,10 +447,10 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
   }, [active, digitHitRect, height, impactYUi, layoutSV, rainAtmosphere, width]);
 
   useEffect(() => {
-    const p = buildPhysicsParams(rainAtmosphere);
+    const p = buildPhysicsParams(rainAtmosphere, mode);
     physicsSV.value = p;
-    sim.value = initSim(width, height, p);
-  }, [height, rainAtmosphere, sim, width]);
+    sim.value = initSim(width, height, p, mode);
+  }, [height, mode, rainAtmosphere, sim, width]);
 
   useEffect(() => {
     if (rainAtmosphere && active) {
@@ -445,6 +552,11 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
           d.vy += P.grav * dt;
           d.y += d.vy * dt;
           d.x += d.vx * dt;
+          if (mode === "snow") {
+            const flutter = Math.sin(d.y * 0.03 + d.driftPhase + i * 0.4) * 18;
+            d.vx += flutter * dt;
+            d.vx *= 0.986;
+          }
         }
 
         const hitBand =
@@ -455,15 +567,36 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
 
         if (hitBand) {
           const hx = Math.max(L.hitLeft, Math.min(L.hitRight, d.x));
-          spawnSplash(hx, L.impactY);
+          if (mode === "rain") {
+            spawnSplash(hx, L.impactY);
+          } else if (d.bounces < 1) {
+            // Snowflakes rebound once from the digit edge, then settle out.
+            drops[i] = {
+              ...d,
+              alpha: d.alpha * 0.92,
+              bounces: d.bounces + 1,
+              r: Math.max(0.72, d.r * 0.9),
+              vx: d.vx * 0.42 + (Math.random() - 0.5) * 6,
+              vy: -(24 + Math.random() * 20),
+              x: hx,
+              y: L.impactY - 1,
+            };
+            continue;
+          }
           const vy = P.vyBase + (Math.random() - 0.5) * P.vySpread;
           const shearVx =
             P.shear !== 0 ? vy * P.shear * (0.68 + Math.random() * 0.72) : 0;
           const vx = shearVx + (Math.random() - 0.5) * P.vxJitter;
           drops[i] = {
-            alpha: 0.24 + Math.random() * 0.26,
-            len: 9 + Math.random() * 12,
-            sw: 0.68 + Math.random() * 0.52,
+            alpha:
+              mode === "snow"
+                ? 0.28 + Math.random() * 0.3
+                : 0.24 + Math.random() * 0.26,
+            bounces: 0,
+            driftPhase: Math.random() * Math.PI * 2,
+            len: mode === "snow" ? 0 : 9 + Math.random() * 12,
+            r: mode === "snow" ? 0.9 + Math.random() * 1.9 : 0,
+            sw: mode === "snow" ? 0 : 0.68 + Math.random() * 0.52,
             vx,
             vy,
             x: spawnX(),
@@ -478,9 +611,15 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
             P.shear !== 0 ? vy * P.shear * (0.68 + Math.random() * 0.72) : 0;
           const vx = shearVx + (Math.random() - 0.5) * P.vxJitter;
           drops[i] = {
-            alpha: 0.24 + Math.random() * 0.26,
-            len: 9 + Math.random() * 12,
-            sw: 0.68 + Math.random() * 0.52,
+            alpha:
+              mode === "snow"
+                ? 0.28 + Math.random() * 0.3
+                : 0.24 + Math.random() * 0.26,
+            bounces: 0,
+            driftPhase: Math.random() * Math.PI * 2,
+            len: mode === "snow" ? 0 : 9 + Math.random() * 12,
+            r: mode === "snow" ? 0.9 + Math.random() * 1.9 : 0,
+            sw: mode === "snow" ? 0 : 0.68 + Math.random() * 0.52,
             vx,
             vy,
             x: spawnX(),
@@ -510,7 +649,7 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
 
       sim.value = { drops, scatters };
     },
-    [rainScrollSV],
+    [mode, rainScrollSV],
   );
 
   const frame = useFrameCallback(onFrame, false);
@@ -536,19 +675,21 @@ const AqiMetricRainSkiaInner = memo(function AqiMetricRainSkiaInner({
     <Canvas style={styles.canvas} pointerEvents="none">
       <Group blendMode="screen" opacity={0.74}>
         {dropIndices.map((i) => (
-          <PhysDropLine key={`d-${i}`} index={i} sim={sim} />
+          <PhysDropLine key={`d-${i}`} index={i} mode={mode} sim={sim} />
         ))}
       </Group>
-      <Group blendMode="screen" opacity={0.96}>
-        {scatterIndices.map((i) => (
-          <ScatterDot key={`s-${i}`} index={i} sim={sim} />
-        ))}
-        <RippleRing
-          impactY={impactYUi}
-          life={splashLife}
-          originX={splashX}
-        />
-      </Group>
+      {mode === "rain" ? (
+        <Group blendMode="screen" opacity={0.96}>
+          {scatterIndices.map((i) => (
+            <ScatterDot key={`s-${i}`} index={i} sim={sim} />
+          ))}
+          <RippleRing
+            impactY={impactYUi}
+            life={splashLife}
+            originX={splashX}
+          />
+        </Group>
+      ) : null}
     </Canvas>
   );
 });

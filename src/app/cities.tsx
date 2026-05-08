@@ -2,7 +2,7 @@ import { LocateFixed, Search, Star } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { useLatestStationsQuery } from '@/api/queries';
+import { useCurrentLocationQuery, useLatestStationsQuery, useOpenMeteoCurrentQuery } from '@/api/queries';
 import { AppText } from '@/components/openaqi/app-text';
 import { GlassSurface } from '@/components/openaqi/glass-surface';
 import { MetricRow } from '@/components/openaqi/metric-row';
@@ -10,7 +10,8 @@ import { Screen } from '@/components/openaqi/screen';
 import { SourceStamp } from '@/components/openaqi/source-stamp';
 import { StationMapPreview } from '@/components/openaqi/station-map-preview';
 import { OpenAqiTokens } from '@/constants/theme';
-import { useDisplayWeatherCondition } from '@/hooks/use-display-weather-condition';
+import { mergeAtmosphereCondition } from '@/domain/open-meteo-weather';
+import { useAtmospherePresentation } from '@/hooks/use-atmosphere-presentation';
 import { calculateAqi, getStationName, isStale } from '@/domain/aqi';
 import { StationReading } from '@/domain/types';
 import { useSavedPlaces } from '@/store/saved-places';
@@ -18,6 +19,19 @@ import { useSavedPlaces } from '@/store/saved-places';
 export default function CitiesScreen() {
   const [search, setSearch] = useState('');
   const stationsQuery = useLatestStationsQuery();
+  const locationQuery = useCurrentLocationQuery();
+  const openMeteoQuery = useOpenMeteoCurrentQuery(
+    locationQuery.data?.lat,
+    locationQuery.data?.lon,
+  );
+  const mergedCondition = useMemo(
+    () => mergeAtmosphereCondition(null, openMeteoQuery.data),
+    [openMeteoQuery.data],
+  );
+  const atmosphere = useAtmospherePresentation(
+    mergedCondition,
+    openMeteoQuery.data,
+  );
   const togglePlace = useSavedPlaces((state) => state.togglePlace);
   const isSaved = useSavedPlaces((state) => state.isSaved);
 
@@ -34,9 +48,13 @@ export default function CitiesScreen() {
       .slice(0, 60);
   }, [search, stationsQuery.data]);
 
-  const condition = useDisplayWeatherCondition('wind');
   return (
-    <Screen condition={condition} style={styles.screen}>
+    <Screen
+      atmosphere={atmosphere}
+      latitude={locationQuery.data?.lat ?? null}
+      longitude={locationQuery.data?.lon ?? null}
+      style={styles.screen}
+    >
       <View style={styles.header}>
         <View>
           <AppText variant="eyebrow">Cities</AppText>

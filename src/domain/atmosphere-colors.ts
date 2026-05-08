@@ -2,7 +2,7 @@ import type { AqiCategory, WeatherCondition } from "./types";
 
 const BASE_GRADIENTS: Record<WeatherCondition, [string, string, string, string]> = {
   clear: ["#c99845", "#79642f", "#0d3337", "#061116"],
-  haze: ["#a7833a", "#6a552f", "#0c3236", "#061116"],
+  haze: ["#8bc3e8", "#5f97c2", "#2a5f87", "#0c2436"],
   rain: ["#39536a", "#21656e", "#10313b", "#061116"],
   snow: ["#cddce5", "#6f8fa3", "#173444", "#061116"],
   heat: ["#d47431", "#9a4a2e", "#123338", "#061116"],

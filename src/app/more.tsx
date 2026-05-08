@@ -1,5 +1,8 @@
 import * as Haptics from "expo-haptics";
 import {
+  Cloud,
+  CloudLightning,
+  CloudMoon,
   CloudRain,
   CloudSun,
   Info,
@@ -10,14 +13,22 @@ import {
   Sun,
   SunMedium,
 } from "lucide-react-native";
+import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
-import { useProvidersQuery } from "@/api/queries";
+import {
+  useCurrentLocationQuery,
+  useLatestStationsQuery,
+  useNearestStation,
+  useOpenMeteoCurrentQuery,
+  useProvidersQuery,
+} from "@/api/queries";
 import { AppText } from "@/components/openaqi/app-text";
 import { GlassSurface } from "@/components/openaqi/glass-surface";
 import { Screen } from "@/components/openaqi/screen";
 import { OpenAqiTokens } from "@/constants/theme";
-import { useDisplayWeatherCondition } from "@/hooks/use-display-weather-condition";
+import { mergeAtmosphereCondition } from "@/domain/open-meteo-weather";
+import { useAtmospherePresentation } from "@/hooks/use-atmosphere-presentation";
 import {
   type AtmospherePreviewMode,
   useAtmospherePreviewStore,
@@ -29,6 +40,10 @@ const PREVIEW_OPTIONS: {
   hint: string;
 }[] = [
   { mode: "auto", label: "Auto", hint: "Follow station data" },
+  { mode: "cloudy", label: "Cloudy", hint: "Overcast moving clouds" },
+  { mode: "cloudy-plus", label: "Cloudy+", hint: "Heavier cloud cover and dimmer sky" },
+  { mode: "cloudy-dark", label: "Cloudy Dark", hint: "Storm-like dark cloud pass" },
+  { mode: "thunder", label: "Thunder", hint: "Dark clouds, rain, and lightning flashes" },
   { mode: "rain", label: "Rain", hint: "Monsoon backdrop" },
   { mode: "summer", label: "Summer", hint: "Heat haze + vapour" },
   { mode: "winter", label: "Winter", hint: "Cool snow tones" },
@@ -46,6 +61,14 @@ function PreviewChipIcon({
   const off =
     mode === "rain"
       ? OpenAqiTokens.color.teal
+      : mode === "cloudy"
+        ? "rgba(188, 208, 218, 0.95)"
+      : mode === "cloudy-plus"
+        ? "rgba(158, 178, 196, 0.96)"
+      : mode === "cloudy-dark"
+        ? "rgba(132, 146, 162, 0.95)"
+      : mode === "thunder"
+        ? "rgba(238, 192, 96, 0.92)"
       : mode === "summer"
         ? OpenAqiTokens.color.amber
         : mode === "winter"
@@ -60,6 +83,14 @@ function PreviewChipIcon({
       return <SunMedium color={c} size={size} />;
     case "rain":
       return <CloudRain color={c} size={size} />;
+    case "cloudy":
+      return <Cloud color={c} size={size} />;
+    case "cloudy-plus":
+      return <Cloud color={c} size={size} />;
+    case "cloudy-dark":
+      return <CloudMoon color={c} size={size} />;
+    case "thunder":
+      return <CloudLightning color={c} size={size} />;
     case "summer":
       return <CloudSun color={c} size={size} />;
     case "winter":
@@ -71,31 +102,59 @@ function PreviewChipIcon({
 
 export default function MoreScreen() {
   const providersQuery = useProvidersQuery();
+  const stationsQuery = useLatestStationsQuery();
+  const locationQuery = useCurrentLocationQuery();
+  const nearest = useNearestStation(stationsQuery.data, locationQuery.data);
+  const openMeteoQuery = useOpenMeteoCurrentQuery(
+    nearest?.station?.lat,
+    nearest?.station?.lon,
+  );
+  const mergedCondition = useMemo(
+    () => mergeAtmosphereCondition(nearest?.station, openMeteoQuery.data),
+    [nearest?.station, openMeteoQuery.data],
+  );
+  const atmosphere = useAtmospherePresentation(
+    mergedCondition,
+    openMeteoQuery.data,
+  );
   const previewMode = useAtmospherePreviewStore((s) => s.mode);
   const setPreviewMode = useAtmospherePreviewStore((s) => s.setMode);
+  const forceDayPreview = useAtmospherePreviewStore((s) => s.forceDayPreview);
   const forceNightPreview = useAtmospherePreviewStore((s) => s.forceNightPreview);
+  const setForceDayPreview = useAtmospherePreviewStore((s) => s.setForceDayPreview);
   const setForceNightPreview = useAtmospherePreviewStore(
     (s) => s.setForceNightPreview,
   );
-  const condition = useDisplayWeatherCondition("haze");
-
   const onSelectPreview = (mode: AtmospherePreviewMode) => {
     setPreviewMode(mode);
     void Haptics.selectionAsync();
   };
 
   const onSelectNightLive = () => {
+    setForceDayPreview(false);
     setForceNightPreview(false);
     void Haptics.selectionAsync();
   };
 
+  const onSelectDayForce = () => {
+    setForceNightPreview(false);
+    setForceDayPreview(true);
+    void Haptics.selectionAsync();
+  };
+
   const onSelectNightForce = () => {
+    setForceDayPreview(false);
     setForceNightPreview(true);
     void Haptics.selectionAsync();
   };
 
   return (
-    <Screen condition={condition} style={styles.screen}>
+    <Screen
+      atmosphere={atmosphere}
+      latitude={nearest?.station?.lat ?? null}
+      longitude={nearest?.station?.lon ?? null}
+      style={styles.screen}
+    >
       <View style={styles.header}>
         <View>
           <AppText variant="eyebrow">More</AppText>
@@ -146,9 +205,10 @@ export default function MoreScreen() {
           <View style={styles.previewHeaderText}>
             <AppText variant="bodyStrong">Season & weather preview</AppText>
             <AppText variant="caption">
-              Try rain, summer heat, winter snow, or clear sun on every tab. Auto
-              blends Open-Meteo (WMO codes at the station) with station sensors when
-              you open Nearby or Trends.
+              Try cloudy, cloudy+, cloudy dark, thunder, rain, summer heat,
+              winter snow, or clear sun on every tab. Auto blends Open-Meteo
+              (WMO codes at the station) with station sensors when you open
+              Nearby or Trends.
             </AppText>
           </View>
         </View>
@@ -189,12 +249,12 @@ export default function MoreScreen() {
             onPress={onSelectNightLive}
             style={[
               styles.segmentChip,
-              !forceNightPreview && styles.segmentChipSelected,
+              !forceNightPreview && !forceDayPreview && styles.segmentChipSelected,
             ]}
           >
             <SunMedium
               color={
-                !forceNightPreview
+                !forceNightPreview && !forceDayPreview
                   ? OpenAqiTokens.color.ink
                   : OpenAqiTokens.color.muted
               }
@@ -204,10 +264,37 @@ export default function MoreScreen() {
               variant="caption"
               style={[
                 styles.segmentLabel,
-                !forceNightPreview && styles.segmentLabelSelected,
+                !forceNightPreview && !forceDayPreview && styles.segmentLabelSelected,
               ]}
             >
               Live
+            </AppText>
+          </Pressable>
+          <Pressable
+            accessibilityHint="Force daytime gradients and bright sky"
+            accessibilityLabel="Simulate day"
+            onPress={onSelectDayForce}
+            style={[
+              styles.segmentChip,
+              forceDayPreview && styles.segmentChipSelected,
+            ]}
+          >
+            <Sun
+              color={
+                forceDayPreview
+                  ? OpenAqiTokens.color.ink
+                  : OpenAqiTokens.color.amber
+              }
+              size={16}
+            />
+            <AppText
+              variant="caption"
+              style={[
+                styles.segmentLabel,
+                forceDayPreview && styles.segmentLabelSelected,
+              ]}
+            >
+              Day
             </AppText>
           </Pressable>
           <Pressable

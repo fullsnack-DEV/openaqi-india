@@ -11,15 +11,20 @@ export function useIsNight(
   latitude?: number | null,
   longitude?: number | null,
 ): boolean {
+  const forceDay = useAtmospherePreviewStore((s) => s.forceDayPreview);
   const forceNight = useAtmospherePreviewStore((s) => s.forceNightPreview);
 
   const [night, setNight] = useState(() =>
-    forceNight || isNighttime(latitude, longitude),
+    forceNight ? true : forceDay ? false : isNighttime(latitude, longitude),
   );
 
   useEffect(() => {
     if (forceNight) {
       setNight(true);
+      return;
+    }
+    if (forceDay) {
+      setNight(false);
       return;
     }
     const tick = () => {
@@ -28,7 +33,7 @@ export function useIsNight(
     tick();
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
-  }, [latitude, longitude, forceNight]);
+  }, [latitude, longitude, forceDay, forceNight]);
 
   return night;
 }

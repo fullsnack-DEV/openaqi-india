@@ -4,6 +4,10 @@ import { WeatherCondition } from "@/domain/types";
 
 export type AtmospherePreviewMode =
   | "auto"
+  | "cloudy"
+  | "cloudy-plus"
+  | "cloudy-dark"
+  | "thunder"
   | "rain"
   | "summer"
   | "winter"
@@ -13,15 +17,28 @@ type AtmospherePreviewState = {
   mode: AtmospherePreviewMode;
   /** Simulates night gradients + veil regardless of sun position. */
   forceNightPreview: boolean;
+  /** Forces day gradients even when local time is night. */
+  forceDayPreview: boolean;
   setMode: (mode: AtmospherePreviewMode) => void;
   setForceNightPreview: (value: boolean) => void;
+  setForceDayPreview: (value: boolean) => void;
 };
 
 export const useAtmospherePreviewStore = create<AtmospherePreviewState>((set) => ({
   mode: "auto",
   forceNightPreview: false,
+  forceDayPreview: false,
   setMode: (mode) => set({ mode }),
-  setForceNightPreview: (forceNightPreview) => set({ forceNightPreview }),
+  setForceNightPreview: (forceNightPreview) =>
+    set((state) => ({
+      forceDayPreview: forceNightPreview ? false : state.forceDayPreview,
+      forceNightPreview,
+    })),
+  setForceDayPreview: (forceDayPreview) =>
+    set((state) => ({
+      forceDayPreview,
+      forceNightPreview: forceDayPreview ? false : state.forceNightPreview,
+    })),
 }));
 
 export function resolveDisplayWeatherCondition(
@@ -32,6 +49,18 @@ export function resolveDisplayWeatherCondition(
     return inferred;
   }
   if (mode === "rain") {
+    return "rain";
+  }
+  if (mode === "cloudy") {
+    return "haze";
+  }
+  if (mode === "cloudy-plus") {
+    return "haze";
+  }
+  if (mode === "cloudy-dark") {
+    return "haze";
+  }
+  if (mode === "thunder") {
     return "rain";
   }
   if (mode === "summer") {

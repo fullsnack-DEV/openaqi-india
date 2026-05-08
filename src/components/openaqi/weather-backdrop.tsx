@@ -5,15 +5,20 @@ import { Easing, useSharedValue, withRepeat, withTiming } from "react-native-rea
 
 import { OpenAqiTokens } from "@/constants/theme";
 import { buildAtmospherePalette } from "@/domain/atmosphere-colors";
+import type { AtmospherePresentation } from "@/domain/atmosphere-presentation";
 import type { AqiCategory, WeatherCondition } from "@/domain/types";
 import { useIsNight } from "@/hooks/use-is-night";
+import { useAtmospherePreviewStore } from "@/store/atmosphere-preview";
 
-import { AtmosphereMovingSheen, NightMovingVeil } from "./atmosphere-moving-sheen";
-import { ATMOSPHERE_RAIN_MS } from "./rain-atmosphere-constants";
+import {
+  AtmosphereMovingSheen,
+  NightMovingVeil,
+} from "./atmosphere-moving-sheen";
 import { RainAtmosphereContext } from "./rain-atmosphere-context";
 import {
-  HeatMovingGradient,
+  CloudSmokeLayer,
   NightStarsLayer,
+  ThunderLightningLayer,
   WeatherAtmosphere,
 } from "./weather-atmosphere";
 
@@ -28,10 +33,10 @@ const CONDITION_WASH: Record<
     "rgba(6, 17, 22, 0.74)",
   ],
   haze: [
-    "rgba(190, 148, 65, 0.2)",
-    "rgba(113, 92, 53, 0.22)",
-    "rgba(5, 33, 37, 0.34)",
-    "rgba(6, 17, 22, 0.78)",
+    "rgba(176, 206, 232, 0.18)",
+    "rgba(126, 168, 205, 0.14)",
+    "rgba(26, 72, 102, 0.2)",
+    "rgba(6, 17, 22, 0.56)",
   ],
   rain: [
     "rgba(82, 123, 154, 0.46)",
@@ -79,10 +84,10 @@ function washGradient(
       "rgba(0, 0, 0, 0.92)",
     ],
     haze: [
-      "rgba(8, 10, 14, 0.24)",
-      "rgba(5, 7, 10, 0.2)",
-      "rgba(2, 4, 8, 0.4)",
-      "rgba(0, 0, 0, 0.91)",
+      "rgba(8, 10, 14, 0.18)",
+      "rgba(5, 7, 10, 0.14)",
+      "rgba(2, 4, 8, 0.34)",
+      "rgba(0, 0, 0, 0.86)",
     ],
     rain: [
       "rgba(4, 10, 16, 0.22)",
@@ -113,7 +118,7 @@ function washGradient(
 }
 
 type WeatherBackdropProps = PropsWithChildren<{
-  condition: WeatherCondition;
+  atmosphere: AtmospherePresentation;
   /** When set (e.g. home screen), sky tones follow AQI + temperature as well as weather. */
   aqiCategory?: AqiCategory | null;
   tempCelsius?: number | null;
@@ -124,14 +129,16 @@ type WeatherBackdropProps = PropsWithChildren<{
 
 export function WeatherBackdrop({
   children,
-  condition = "haze",
+  atmosphere,
   aqiCategory,
   tempCelsius,
   latitude,
   longitude,
 }: WeatherBackdropProps) {
+  const condition = atmosphere.condition;
   const { height: screenHeight, width: screenWidth } = useWindowDimensions();
   const rainScroll = useSharedValue(0);
+  const rainScrollMs = atmosphere.rainScrollMs;
 
   useEffect(() => {
     if (condition !== "rain" || Platform.OS === "web") {
@@ -141,13 +148,13 @@ export function WeatherBackdrop({
     rainScroll.value = 0;
     rainScroll.value = withRepeat(
       withTiming(screenHeight, {
-        duration: ATMOSPHERE_RAIN_MS,
+        duration: rainScrollMs,
         easing: Easing.linear,
       }),
       -1,
       false,
     );
-  }, [condition, rainScroll, screenHeight]);
+  }, [condition, rainScroll, screenHeight, rainScrollMs]);
 
   const rainSyncValue = useMemo(() => {
     if (condition !== "rain" || Platform.OS === "web") {
@@ -161,10 +168,81 @@ export function WeatherBackdrop({
   }, [condition, rainScroll, screenHeight, screenWidth]);
 
   const isNight = useIsNight(latitude, longitude);
-  const wash = useMemo(
-    () => washGradient(condition, isNight),
-    [condition, isNight],
+  const previewMode = useAtmospherePreviewStore((s) => s.mode);
+  const thunderMode = atmosphere.showThunder;
+  const cloudyDarkMode =
+    previewMode === "cloudy-dark" ||
+    (previewMode === "auto" && atmosphere.cloudDeck === "dark");
+  const cloudyPlusMode =
+    previewMode === "cloudy-plus" ||
+    (previewMode === "auto" && atmosphere.cloudDeck === "heavy");
+  const cloudyPreviewMode =
+    previewMode === "cloudy" ||
+    (previewMode === "auto" &&
+      atmosphere.cloudDeck === "default" &&
+      condition === "haze");
+  const overcastDay = condition === "haze" && cloudyPreviewMode && !isNight;
+  const heavyOvercastDay = condition === "haze" && cloudyPlusMode && !isNight;
+  const cloudyDarkDay = condition === "haze" && cloudyDarkMode && !isNight;
+  const wash = useMemo((): [string, string, string, string] =>
+    thunderMode && !isNight
+        ? [
+            "rgba(62, 92, 124, 0.34)",
+            "rgba(44, 74, 106, 0.4)",
+            "rgba(14, 42, 68, 0.48)",
+            "rgba(6, 17, 22, 0.78)",
+          ]
+        : cloudyDarkDay
+          ? [
+              "rgba(52, 74, 102, 0.38)",
+              "rgba(36, 56, 82, 0.42)",
+              "rgba(10, 34, 56, 0.5)",
+              "rgba(6, 17, 22, 0.76)",
+            ]
+          : heavyOvercastDay
+            ? [
+                "rgba(68, 98, 132, 0.38)",
+                "rgba(50, 78, 108, 0.42)",
+                "rgba(14, 46, 74, 0.5)",
+                "rgba(6, 17, 22, 0.76)",
+              ]
+            : overcastDay
+              ? [
+                  "rgba(114, 146, 176, 0.26)",
+                  "rgba(88, 122, 154, 0.28)",
+                  "rgba(26, 68, 100, 0.34)",
+                  "rgba(6, 17, 22, 0.62)",
+                ]
+              : washGradient(condition, isNight),
+    [
+      condition,
+      isNight,
+      overcastDay,
+      heavyOvercastDay,
+      thunderMode,
+      cloudyDarkDay,
+    ],
   );
+  const bottomShade = useMemo<[string, string, string]>(() => {
+    if (condition === "haze") {
+      if (heavyOvercastDay) {
+        return ["rgba(6,17,22,0.14)", "rgba(6,17,22,0.34)", "rgba(6,17,22,0.76)"];
+      }
+      if (cloudyDarkDay) {
+        return ["rgba(6,17,22,0.12)", "rgba(6,17,22,0.30)", "rgba(6,17,22,0.74)"];
+      }
+      if (overcastDay) {
+        return ["rgba(6,17,22,0.06)", "rgba(6,17,22,0.18)", "rgba(6,17,22,0.56)"];
+      }
+      return isNight
+        ? ["rgba(6,17,22,0)", "rgba(6,17,22,0.1)", "rgba(6,17,22,0.62)"]
+        : ["rgba(6,17,22,0)", "rgba(6,17,22,0.06)", "rgba(6,17,22,0.44)"];
+    }
+    if (condition === "rain" && thunderMode) {
+      return ["rgba(6,17,22,0.1)", "rgba(6,17,22,0.28)", "rgba(6,17,22,0.74)"];
+    }
+    return ["rgba(6,17,22,0)", "rgba(6,17,22,0.16)", "#061116"];
+  }, [condition, isNight, overcastDay, heavyOvercastDay, thunderMode, cloudyDarkDay]);
   const palette = useMemo(
     () =>
       buildAtmospherePalette(condition, aqiCategory, tempCelsius, {
@@ -180,6 +258,8 @@ export function WeatherBackdrop({
         <LinearGradient
           colors={colors}
           locations={[0, 0.38, 0.68, 1]}
+          start={SKY_GRADIENT_AXIS.start}
+          end={SKY_GRADIENT_AXIS.end}
           style={StyleSheet.absoluteFill}
         />
         <AtmosphereMovingSheen
@@ -190,23 +270,62 @@ export function WeatherBackdrop({
         <LinearGradient
           colors={wash}
           locations={[0, 0.34, 0.64, 1]}
+          start={SKY_GRADIENT_AXIS.start}
+          end={SKY_GRADIENT_AXIS.end}
           style={StyleSheet.absoluteFill}
         />
-        {condition === "heat" ? (
-          <HeatMovingGradient tempCelsius={tempCelsius} />
-        ) : null}
+        {/* Lightning + rain draw first; clouds render on top so both read as coming from under the cloud deck. */}
+        {thunderMode ? <ThunderLightningLayer /> : null}
         <LinearGradient
-          colors={["rgba(6,17,22,0)", "rgba(6,17,22,0.16)", "#061116"]}
+          colors={bottomShade}
           locations={[0, 0.55, 1]}
+          start={SKY_GRADIENT_AXIS.start}
+          end={SKY_GRADIENT_AXIS.end}
           style={StyleSheet.absoluteFill}
         />
         {isNight ? <NightStarsLayer /> : null}
-        <WeatherAtmosphere condition={condition} />
+        <WeatherAtmosphere
+          condition={condition}
+          rainScrollMs={rainScrollMs}
+          rainVisualWeight={atmosphere.rainVisualWeight}
+        />
+        {condition === "haze" || thunderMode || condition === "rain" ? (
+          <CloudSmokeLayer
+            darkMode={isNight || cloudyDarkMode || thunderMode}
+            densityBoost={
+              thunderMode
+                ? 1.38
+                : condition === "rain" && !thunderMode
+                  ? 1.14
+                  : cloudyDarkMode
+                    ? 1.2
+                    : cloudyPlusMode
+                      ? 1.34
+                      : cloudyPreviewMode
+                        ? 1.12
+                        : 1
+            }
+            deckTint={
+              (cloudyDarkMode || cloudyPlusMode) &&
+              (condition === "haze" || thunderMode || condition === "rain")
+                ? "deep"
+                : "normal"
+            }
+            overcastDay={overcastDay}
+            heavyOvercast={heavyOvercastDay || thunderMode}
+          />
+        ) : null}
         {children}
       </View>
     </RainAtmosphereContext.Provider>
   );
 }
+
+/** Sky washes must stay strictly vertical so stacked layers never read as left/right bands at night. */
+const SKY_GRADIENT_AXIS = {
+  start: { x: 0.5, y: 0 } as const,
+  end: { x: 0.5, y: 1 } as const,
+};
 
 const styles = StyleSheet.create({
   container: {

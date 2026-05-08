@@ -18,16 +18,23 @@ import { AppText } from "./app-text";
 
 import { Fonts, OpenAqiTokens } from "@/constants/theme";
 
+const CLOUD_DAY_INK = "#122a3a";
+const CLOUD_DAY_SUBLINE = "rgba(18,42,58,0.72)";
+
 type CopySlice = {
   headline: string;
   subline: string;
   highlight: string;
 };
 
-type AnimatedHeroCopyProps = CopySlice;
+type AnimatedHeroCopyProps = CopySlice & {
+  /** Use darker text treatment when bright cloud passes behind the copy. */
+  inkMode?: boolean;
+};
 
 export function AnimatedHeroCopy({
   headline,
+  inkMode,
   subline,
   highlight,
 }: AnimatedHeroCopyProps) {
@@ -161,7 +168,12 @@ export function AnimatedHeroCopy({
   if (roll && !heights) {
     return (
       <View style={styles.container}>
-        <HeroCopyInner copy={roll.from} shimmer={shimmer} rollActive={rollActive} />
+        <HeroCopyInner
+          copy={roll.from}
+          inkMode={inkMode}
+          shimmer={shimmer}
+          rollActive={rollActive}
+        />
         <View
           style={styles.measureOffscreen}
           pointerEvents="none"
@@ -175,6 +187,7 @@ export function AnimatedHeroCopy({
           >
             <HeroCopyInner
               copy={roll.from}
+              inkMode={inkMode}
               shimmer={shimmer}
               measureStatic
               rollActive={rollActive}
@@ -188,6 +201,7 @@ export function AnimatedHeroCopy({
           >
             <HeroCopyInner
               copy={roll.to}
+              inkMode={inkMode}
               shimmer={shimmer}
               measureStatic
               rollActive={rollActive}
@@ -212,10 +226,20 @@ export function AnimatedHeroCopy({
           renderToHardwareTextureAndroid
         >
           <View collapsable={false}>
-            <HeroCopyInner copy={roll.from} shimmer={shimmer} rollActive={rollActive} />
+            <HeroCopyInner
+              copy={roll.from}
+              inkMode={inkMode}
+              shimmer={shimmer}
+              rollActive={rollActive}
+            />
           </View>
           <View collapsable={false}>
-            <HeroCopyInner copy={roll.to} shimmer={shimmer} rollActive={rollActive} />
+            <HeroCopyInner
+              copy={roll.to}
+              inkMode={inkMode}
+              shimmer={shimmer}
+              rollActive={rollActive}
+            />
           </View>
         </Animated.View>
       </View>
@@ -226,6 +250,7 @@ export function AnimatedHeroCopy({
     <View style={styles.container}>
       <HeroCopyInner
         copy={displayedRef.current}
+        inkMode={inkMode}
         shimmer={shimmer}
         rollActive={rollActive}
       />
@@ -243,11 +268,13 @@ function sameCopy(a: CopySlice, b: CopySlice) {
 
 function HeroCopyInner({
   copy,
+  inkMode,
   shimmer,
   rollActive,
   measureStatic = false,
 }: {
   copy: CopySlice;
+  inkMode?: boolean;
   shimmer: SharedValue<number>;
   rollActive: SharedValue<number>;
   measureStatic?: boolean;
@@ -257,6 +284,13 @@ function HeroCopyInner({
   const normalizedHighlight = normalizeWord(highlight);
 
   const highlightStyle = useAnimatedStyle(() => {
+    if (inkMode) {
+      return {
+        color: CLOUD_DAY_INK,
+        textShadowColor: "rgba(255,255,255,0)",
+        textShadowRadius: 0,
+      };
+    }
     if (rollActive.value > 0.5) {
       return {
         color: OpenAqiTokens.color.cream,
@@ -296,7 +330,11 @@ function HeroCopyInner({
           return isHighlighted ? (
             <Animated.Text
               key={`${headline}-${word}-${index}`}
-              style={[styles.highlight, highlightStyle]}
+              style={[
+                styles.highlight,
+                inkMode ? styles.wordInkDay : null,
+                highlightStyle,
+              ]}
             >
               {word}
               {suffix}
@@ -305,7 +343,7 @@ function HeroCopyInner({
             <AppText
               key={`${headline}-${word}-${index}`}
               variant="headline"
-              style={styles.word}
+              style={[styles.word, inkMode ? styles.wordInkDay : null]}
             >
               {word}
               {suffix}
@@ -313,7 +351,7 @@ function HeroCopyInner({
           );
         })}
       </View>
-      <AppText variant="body" style={styles.subline}>
+      <AppText variant="body" style={[styles.subline, inkMode ? styles.sublineInkDay : null]}>
         {subline}
       </AppText>
     </View>
@@ -351,6 +389,9 @@ const styles = StyleSheet.create({
     fontSize: 28,
     lineHeight: 34,
   },
+  wordInkDay: {
+    color: CLOUD_DAY_INK,
+  },
   highlight: {
     fontFamily: Fonts.rounded,
     fontSize: 28,
@@ -359,5 +400,8 @@ const styles = StyleSheet.create({
   },
   subline: {
     color: OpenAqiTokens.color.muted,
+  },
+  sublineInkDay: {
+    color: CLOUD_DAY_SUBLINE,
   },
 });

@@ -1,29 +1,55 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
+    cancelAnimation,
+    Easing,
+    useAnimatedStyle,
+    useSharedValue,
+    withRepeat,
+    withTiming,
 } from "react-native-reanimated";
 
-import {
-  AqiMetricRainSkia,
-  type DigitHitRect,
-} from "./aqi-metric-rain-skia";
 import { AppText } from "./app-text";
+import { AqiMetricHeatSkia } from "./aqi-metric-heat-skia";
+import { AqiMetricRainSkia, type DigitHitRect } from "./aqi-metric-rain-skia";
 
 import { OpenAqiTokens } from "@/constants/theme";
 import { AqiResult } from "@/domain/types";
 
 type AqiNumberProps = {
   aqi: AqiResult | null;
+  /** Allows preview/merged weather condition to turn on the same heat treatment. */
+  heatInteractive?: boolean;
   /** Skia rain + splashes on the numerals (no UI-thread pulse). */
   rainInteractive?: boolean;
+  /** Snowfall physics on numerals (same engine as rain, without splash). */
+  snowInteractive?: boolean;
+  /** Skia fire bloom over the numerals when station air is hot. */
+  tempCelsius?: number | null;
 };
 
-export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
+export function AqiNumber({
+  aqi,
+  heatInteractive,
+  rainInteractive,
+  snowInteractive,
+  tempCelsius,
+}: AqiNumberProps) {
   const target = aqi?.value ?? 0;
+  const isHotTemperature =
+    tempCelsius != null && Number.isFinite(tempCelsius) && tempCelsius >= 35;
+  const shouldShowHeat =
+    !rainInteractive &&
+    !snowInteractive &&
+    Boolean(heatInteractive || isHotTemperature);
+  const precipMode: "rain" | "snow" | null = rainInteractive
+    ? "rain"
+    : snowInteractive
+      ? "snow"
+      : null;
+  const heatTempCelsius = isHotTemperature ? tempCelsius : 39;
   const entrance = useSharedValue(0);
+  const freezePulse = useSharedValue(0);
   const [displayValue, setDisplayValue] = useState(0);
   const displayRef = useRef(0);
   const metricSurfaceRef = useRef<View>(null);
@@ -34,6 +60,8 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
   const [rainBleedTop, setRainBleedTop] = useState(() =>
     Math.min(windowHeight * 0.55, 420),
   );
+  const heatBleedTop = Math.max(0, rainBleedTop);
+  const heatBleedSide = 18;
 
   const measureRainBleed = useCallback(() => {
     metricSurfaceRef.current?.measureInWindow((_x, winY) => {
@@ -69,17 +97,46 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
   }, [entrance, target]);
 
   useEffect(() => {
-    if (!rainInteractive || metricBox.width <= 0) {
+    if ((!precipMode && !shouldShowHeat) || metricBox.width <= 0) {
       return;
     }
     const id = requestAnimationFrame(() => measureRainBleed());
     return () => cancelAnimationFrame(id);
-  }, [measureRainBleed, metricBox.width, rainInteractive, windowHeight]);
+  }, [
+    measureRainBleed,
+    metricBox.width,
+    precipMode,
+    shouldShowHeat,
+    windowHeight,
+  ]);
 
-  const metricMotion = useAnimatedStyle(() => ({
-    opacity: 0.88 + entrance.value * 0.12,
-    transform: [{ scale: 0.98 + entrance.value * 0.02 }],
-  }));
+  useEffect(() => {
+    if (!snowInteractive) {
+      cancelAnimation(freezePulse);
+      freezePulse.value = 0;
+      return;
+    }
+    freezePulse.value = 0;
+    freezePulse.value = withRepeat(
+      withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+    return () => {
+      cancelAnimation(freezePulse);
+    };
+  }, [freezePulse, snowInteractive]);
+
+  const metricMotion = useAnimatedStyle(() => {
+    const frost = snowInteractive ? freezePulse.value : 0;
+    return {
+      opacity: 0.88 + entrance.value * 0.12,
+      textShadowColor: `rgba(215, 242, 255, ${snowInteractive ? 0.3 + frost * 0.45 : 0})`,
+      textShadowOffset: { width: 0, height: 0 },
+      textShadowRadius: snowInteractive ? 5 + frost * 5 : 0,
+      transform: [{ scale: 0.98 + entrance.value * 0.02 + frost * 0.004 }],
+    };
+  });
 
   return (
     <View>
@@ -93,7 +150,7 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
           requestAnimationFrame(() => measureRainBleed());
         }}
       >
-        {rainInteractive && metricBox.width > 0 && metricBox.height > 0 ? (
+        {precipMode && metricBox.width > 0 && metricBox.height > 0 ? (
           <View
             pointerEvents="none"
             style={[
@@ -106,10 +163,11 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
             ]}
           >
             <AqiMetricRainSkia
-              active={rainInteractive}
+              active={Boolean(precipMode)}
               bleedTop={rainBleedTop}
               digitHitRect={digitHitRect}
               height={metricBox.height + rainBleedTop}
+              mode={precipMode}
               width={metricBox.width}
             />
           </View>
@@ -123,7 +181,10 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
             style={[
               styles.metric,
               metricMotion,
-              aqi && { color: softenAqiColor(aqi.color) },
+              aqi &&
+                (snowInteractive
+                  ? { color: frostAqiColor(aqi.color) }
+                  : { color: softenAqiColor(aqi.color) }),
             ]}
           >
             {aqi ? displayValue : "--"}
@@ -132,6 +193,36 @@ export function AqiNumber({ aqi, rainInteractive }: AqiNumberProps) {
             AQI
           </AppText>
         </Animated.View>
+        {shouldShowHeat && metricBox.width > 0 && metricBox.height > 0 ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.heatLayer,
+              {
+                height: metricBox.height + heatBleedTop,
+                left: -heatBleedSide,
+                top: -heatBleedTop,
+                width: metricBox.width + heatBleedSide * 2,
+              },
+            ]}
+          >
+            <AqiMetricHeatSkia
+              active={shouldShowHeat}
+              digitHitRect={
+                digitHitRect
+                  ? {
+                      ...digitHitRect,
+                      x: digitHitRect.x + heatBleedSide,
+                      y: digitHitRect.y + heatBleedTop,
+                    }
+                  : null
+              }
+              height={metricBox.height + heatBleedTop}
+              tempCelsius={heatTempCelsius}
+              width={metricBox.width + heatBleedSide * 2}
+            />
+          </View>
+        ) : null}
       </View>
       <View style={styles.metaRow}>
         <View
@@ -157,6 +248,13 @@ function softenAqiColor(color: string) {
   return color;
 }
 
+function frostAqiColor(color: string) {
+  if (color === "#a3e635") {
+    return "#b9f4b3";
+  }
+  return "#d6f1ff";
+}
+
 const styles = StyleSheet.create({
   metricSurface: {
     alignSelf: "flex-start",
@@ -169,11 +267,16 @@ const styles = StyleSheet.create({
     position: "absolute",
     zIndex: 0,
   },
+  heatLayer: {
+    left: 0,
+    position: "absolute",
+    zIndex: 1,
+  },
   rowForeground: {
     alignItems: "flex-end",
     flexDirection: "row",
     position: "relative",
-    zIndex: 1,
+    zIndex: 2,
   },
   metric: {
     color: OpenAqiTokens.color.cream,

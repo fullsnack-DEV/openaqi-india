@@ -68,22 +68,22 @@ export const NightMovingVeil = memo(function NightMovingVeil() {
     );
   }, [drift]);
 
-  if (width < 8 || height < 8) {
-    return null;
-  }
-
   const style = useAnimatedStyle(() => {
     const p = drift.value;
     const wobble = (p - 0.5) * 2;
     return {
-      opacity: 0.28 + p * 0.14,
+      opacity: 0.16 + p * 0.1,
       transform: [
-        { translateX: wobble * -42 },
-        { translateY: wobble * 26 },
-        { rotate: `${wobble * -3.5}deg` },
+        { translateX: wobble * -8 },
+        { translateY: wobble * 18 },
+        { rotate: `${wobble * -1.2}deg` },
       ],
     };
   });
+
+  if (width < 8 || height < 8) {
+    return null;
+  }
 
   return (
     <Animated.View
@@ -92,18 +92,23 @@ export const NightMovingVeil = memo(function NightMovingVeil() {
     >
       <LinearGradient
         colors={[
-          "rgba(2,5,14,0.72)",
-          "rgba(8,12,24,0.32)",
+          "rgba(2,6,14,0.38)",
+          "rgba(4,8,18,0.2)",
           "rgba(0,0,0,0)",
         ]}
-        locations={[0, 0.42, 1]}
-        start={{ x: 0.15, y: 0 }}
-        end={{ x: 0.92, y: 1 }}
+        locations={[0, 0.38, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
     </Animated.View>
   );
 });
+
+/**
+ * Cloudy sky pass: broad horizontal cloud banks and a darker screen tint.
+ * Runs on UI-thread transforms for smooth motion.
+ */
 
 function MovingSheen({
   sheen,
@@ -117,15 +122,17 @@ function MovingSheen({
   const style = useAnimatedStyle(() => {
     const p = drift.value;
     const wobble = (p - 0.5) * 2;
-    const baseOp = nightMuted ? 0.28 : 0.55;
-    const pulse = nightMuted ? p * 0.1 : p * 0.2;
+    const baseOp = nightMuted ? 0.18 : 0.55;
+    const pulse = nightMuted ? p * 0.06 : p * 0.2;
     return {
       opacity: baseOp + pulse,
-      transform: [
-        { translateX: wobble * 28 },
-        { translateY: wobble * -22 },
-        { rotate: `${wobble * 4}deg` },
-      ],
+      transform: nightMuted
+        ? [{ translateY: wobble * -14 }]
+        : [
+            { translateX: wobble * 28 },
+            { translateY: wobble * -22 },
+            { rotate: `${wobble * 4}deg` },
+          ],
     };
   });
 
@@ -136,8 +143,12 @@ function MovingSheen({
     >
       <LinearGradient
         colors={sheen}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        start={
+          nightMuted ? { x: 0.5, y: 0 } : { x: 0, y: 0 }
+        }
+        end={
+          nightMuted ? { x: 0.5, y: 1 } : { x: 1, y: 1 }
+        }
         style={StyleSheet.absoluteFill}
       />
     </Animated.View>

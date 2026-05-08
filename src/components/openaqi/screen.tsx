@@ -4,10 +4,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { WeatherBackdrop } from "./weather-backdrop";
 
-import type { AqiCategory, WeatherCondition } from "@/domain/types";
+import type { AtmospherePresentation } from "@/domain/atmosphere-presentation";
+import type { AqiCategory } from "@/domain/types";
 
 type ScreenProps = PropsWithChildren<{
-  condition?: WeatherCondition;
+  atmosphere: AtmospherePresentation;
   style?: StyleProp<ViewStyle>;
   aqiCategory?: AqiCategory | null;
   tempCelsius?: number | null;
@@ -17,7 +18,7 @@ type ScreenProps = PropsWithChildren<{
 
 export function Screen({
   children,
-  condition = "haze",
+  atmosphere,
   style,
   aqiCategory,
   tempCelsius,
@@ -27,7 +28,7 @@ export function Screen({
   return (
     <WeatherBackdrop
       aqiCategory={aqiCategory}
-      condition={condition}
+      atmosphere={atmosphere}
       latitude={latitude}
       longitude={longitude}
       tempCelsius={tempCelsius}

@@ -4,17 +4,22 @@ import {
     Circle,
     Group,
     Line,
+    Path,
+    Rect,
+    Skia,
     multiply4,
     rotateZ,
     translate,
     vec,
 } from "@shopify/react-native-skia";
-import { Fragment, memo, useEffect, useMemo } from "react";
+import * as Haptics from "expo-haptics";
+import { Fragment, memo, useCallback, useEffect, useMemo } from "react";
 import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
-import Animated, {
+import {
     Easing,
-    useAnimatedStyle,
+    runOnJS,
+    useAnimatedReaction,
     useDerivedValue,
     useSharedValue,
     withRepeat,
@@ -37,6 +42,8 @@ type LayerProps = {
 
 type RainLayerProps = LayerProps & {
   scroll: SharedValue<number>;
+  /** 1 = baseline streak brightness */
+  visualWeight?: number;
 };
 
 type RainStreak = {
@@ -78,6 +85,7 @@ const RainLayer = memo(function RainLayer({
   width,
   height,
   scroll,
+  visualWeight = 1,
 }: RainLayerProps) {
   const rainMatrix = useDerivedValue(() =>
     multiply4(
@@ -104,7 +112,11 @@ const RainLayer = memo(function RainLayer({
       style={[StyleSheet.absoluteFill, { width, height }]}
     >
       <Canvas style={{ width, height, flex: 1 }} pointerEvents="none">
-        <Group matrix={rainMatrix} blendMode="screen" opacity={0.52}>
+        <Group
+          matrix={rainMatrix}
+          blendMode="screen"
+          opacity={Math.min(1.15, 0.52 * visualWeight)}
+        >
           {streaks.map((d, i) => {
             const x1 = d.x + d.wind * d.head;
             const y1 = d.y + d.len * d.head;
@@ -536,6 +548,18 @@ type HeatBubble = {
   opacity: number;
 };
 
+type CloudCluster = {
+  cx: number;
+  cy: number;
+  puffBias: number;
+  rimLift: number;
+  scale: number;
+  shadeBias: number;
+  capSpread: number;
+  underTaper: number;
+  flankShift: number;
+};
+
 function buildHeatBubbles(
   width: number,
   height: number,
@@ -570,6 +594,391 @@ function buildHeatBubbles(
   }
   return list;
 }
+
+function buildCloudClusters(
+  width: number,
+  height: number,
+  densityBoost: number = 1,
+) {
+  const list: CloudCluster[] = [];
+  let s = 320315767 >>> 0;
+  const rnd = () => {
+    s = Math.imul(s ^ (s >>> 15), s | 1);
+    s ^= s + Math.imul(s ^ (s >>> 7), s | 61);
+    return (s >>> 0) / 4294967296;
+  };
+  const count = Math.min(
+    8,
+    Math.max(4, Math.round(Math.floor(width / 180) * Math.max(0.82, densityBoost))),
+  );
+  const slots = 14;
+  const occupied = new Set<number>();
+  const primaryGap = 2 + Math.floor(rnd() * 10);
+  const reservedGaps = new Set<number>([
+    (primaryGap - 1 + slots) % slots,
+    primaryGap % slots,
+    (primaryGap + 1) % slots,
+    (primaryGap + 6) % slots,
+  ]);
+  let guard = 0;
+  while (list.length < count && guard < 80) {
+    guard += 1;
+    const slot = Math.floor(rnd() * slots);
+    if (reservedGaps.has(slot)) {
+      continue;
+    }
+    if (occupied.has(slot)) {
+      continue;
+    }
+    // Keep a little breathing room between neighboring cloud masses.
+    if (occupied.has((slot - 1 + slots) % slots) || occupied.has((slot + 1) % slots)) {
+      continue;
+    }
+    const slotCenter = (slot + 0.5) / slots;
+    const jitter = (rnd() - 0.5) * (1 / slots) * 0.54;
+    occupied.add(slot);
+    list.push({
+      cx: (slotCenter + jitter) * width,
+      cy: height * (0.05 + rnd() * 0.23),
+      puffBias: -18 + rnd() * 36,
+      rimLift: -10 + rnd() * 18,
+      scale: 0.84 + rnd() * 0.42,
+      shadeBias: 0.7 + rnd() * 0.6,
+      capSpread: 0.82 + rnd() * 0.48,
+      underTaper: 0.8 + rnd() * 0.34,
+      flankShift: -14 + rnd() * 28,
+    });
+  }
+  return list;
+}
+
+const CLOUD_SMOKE_MS = 9_000;
+
+export const CloudSmokeLayer = memo(function CloudSmokeLayer({
+  darkMode,
+  overcastDay,
+  densityBoost,
+  heavyOvercast,
+  deckTint,
+}: {
+  darkMode?: boolean;
+  overcastDay?: boolean;
+  densityBoost?: number;
+  heavyOvercast?: boolean;
+  /** Deeper ink for Cloudy Dark / Cloudy+ daytime previews. */
+  deckTint?: "normal" | "deep";
+}) {
+  const { width, height } = useWindowDimensions();
+  const drift = useSharedValue(0);
+  const travel = width;
+
+  const clusters = useMemo(
+    () => buildCloudClusters(width, height, densityBoost ?? 1),
+    [width, height, densityBoost],
+  );
+  const tileOffsets = useMemo(() => [-travel, 0, travel], [travel]);
+
+  useEffect(() => {
+    drift.value = 0;
+    drift.value = withRepeat(
+      withTiming(travel, {
+        duration: CLOUD_SMOKE_MS,
+        easing: Easing.linear,
+      }),
+      -1,
+      false,
+    );
+  }, [drift, travel]);
+
+  const smokeMatrix = useDerivedValue(() => translate(drift.value, 0));
+
+  if (width < 32 || height < 32) {
+    return null;
+  }
+
+  const deep = deckTint === "deep";
+
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
+      <Canvas style={{ width, height, flex: 1 }} pointerEvents="none">
+        <Group
+          blendMode={darkMode ? "screen" : "screen"}
+          matrix={smokeMatrix}
+          opacity={
+            darkMode
+              ? deep
+                ? 0.86
+                : 0.8
+              : heavyOvercast
+                ? deep
+                  ? 0.94
+                  : 0.92
+                : overcastDay
+                  ? 0.88
+                  : 0.82
+          }
+        >
+          <BlurMask
+            blur={darkMode ? (deep ? 13 : 12) : heavyOvercast ? (deep ? 13 : 12) : overcastDay ? 11 : 10}
+            style="normal"
+          />
+          {tileOffsets.map((tile) =>
+            clusters.map((c, i) => (
+              <Fragment key={`cc-${tile}-${i}`}>
+                <Circle
+                  cx={c.cx + tile}
+                  cy={c.cy + 24 * c.scale}
+                  r={96 * c.scale}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(56,68,88,0.8)"
+                        : "rgba(72,86,104,0.74)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(54,72,98,0.84)"
+                          : "rgba(70,88,114,0.78)"
+                        : overcastDay
+                          ? "rgba(84,104,130,0.72)"
+                          : "rgba(104,124,152,0.6)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.28
+                        : 0.24
+                      : heavyOvercast
+                        ? deep
+                          ? 0.32
+                          : 0.28
+                        : overcastDay
+                          ? 0.22
+                          : 0.16
+                  }
+                />
+                <Circle
+                  cx={c.cx + (-52 + c.puffBias * c.capSpread) * c.scale + tile}
+                  cy={c.cy + (12 + c.flankShift * 0.08) * c.scale}
+                  r={66 * c.scale * c.capSpread}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(148,168,188,0.62)"
+                        : "rgba(186,202,220,0.56)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(138,158,182,0.78)"
+                          : "rgba(172,190,208,0.74)"
+                        : overcastDay
+                          ? "rgba(200,214,228,0.78)"
+                          : "rgba(232,240,250,0.88)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.34
+                        : 0.3
+                      : heavyOvercast
+                        ? deep
+                          ? 0.38
+                          : 0.35
+                        : overcastDay
+                          ? 0.38
+                          : 0.42
+                  }
+                />
+                <Circle
+                  cx={c.cx + (4 + c.puffBias * 0.22) * c.scale + tile}
+                  cy={c.cy - 1 * c.scale}
+                  r={74 * c.scale}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(122,148,172,0.8)"
+                        : "rgba(152,172,194,0.76)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(128,152,176,0.86)"
+                          : "rgba(156,174,194,0.82)"
+                        : overcastDay
+                          ? "rgba(190,206,224,0.84)"
+                          : "rgba(244,249,255,0.95)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.4
+                        : 0.36
+                      : heavyOvercast
+                        ? deep
+                          ? 0.44
+                          : 0.4
+                        : overcastDay
+                          ? 0.44
+                          : 0.48
+                  }
+                />
+                <Circle
+                  cx={c.cx + (70 - c.puffBias * 0.26) * c.scale + tile}
+                  cy={c.cy + (13 - c.flankShift * 0.06) * c.scale}
+                  r={62 * c.scale * c.capSpread}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(138,158,182,0.68)"
+                        : "rgba(172,192,214,0.62)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(124,148,176,0.78)"
+                          : "rgba(146,168,192,0.72)"
+                        : overcastDay
+                          ? "rgba(174,194,216,0.74)"
+                          : "rgba(224,235,248,0.84)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.33
+                        : 0.29
+                      : heavyOvercast
+                        ? deep
+                          ? 0.37
+                          : 0.33
+                        : overcastDay
+                          ? 0.35
+                          : 0.39
+                  }
+                />
+                <Circle
+                  cx={c.cx + 8 * c.scale + tile}
+                  cy={c.cy + c.rimLift * c.scale}
+                  r={44 * c.scale}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(200,216,232,0.36)"
+                        : "rgba(244,250,255,0.44)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(168,188,210,0.52)"
+                          : "rgba(194,210,228,0.56)"
+                        : overcastDay
+                          ? "rgba(220,232,244,0.58)"
+                          : "rgba(255,255,255,0.64)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.16
+                        : 0.2
+                      : heavyOvercast
+                        ? deep
+                          ? 0.22
+                          : 0.24
+                        : overcastDay
+                          ? 0.26
+                          : 0.3
+                  }
+                />
+                <Circle
+                  cx={c.cx + (68 + c.flankShift * 0.4) * c.scale + tile}
+                  cy={c.cy + 12 * c.scale}
+                  r={54 * c.scale}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(188,204,222,0.26)"
+                        : "rgba(236,244,252,0.3)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(152,174,198,0.34)"
+                          : "rgba(176,194,214,0.3)"
+                        : overcastDay
+                          ? "rgba(206,220,236,0.24)"
+                          : "rgba(236,244,252,0.2)"
+                  }
+                  opacity={
+                    darkMode
+                      ? deep
+                        ? 0.13
+                        : 0.11
+                      : heavyOvercast
+                        ? deep
+                          ? 0.14
+                          : 0.12
+                        : overcastDay
+                          ? 0.1
+                          : 0.09
+                  }
+                />
+                <Circle
+                  cx={c.cx + 10 * c.scale + tile}
+                  cy={c.cy + 40 * c.scale}
+                  r={64 * c.scale * c.underTaper}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(26,36,48,0.82)"
+                        : "rgba(38,50,64,0.76)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(52,68,92,0.88)"
+                          : "rgba(70,88,114,0.82)"
+                        : overcastDay
+                          ? "rgba(90,108,136,0.74)"
+                          : "rgba(120,140,168,0.64)"
+                  }
+                  opacity={Math.min(
+                    heavyOvercast
+                      ? deep
+                        ? 0.4
+                        : 0.34
+                      : overcastDay
+                        ? 0.28
+                        : darkMode && deep
+                          ? 0.32
+                          : 0.24,
+                    0.08 + c.shadeBias * 0.1,
+                  )}
+                />
+                <Circle
+                  cx={c.cx + (34 + c.flankShift * 0.55) * c.scale + tile}
+                  cy={c.cy + 34 * c.scale}
+                  r={40 * c.scale * c.underTaper}
+                  color={
+                    darkMode
+                      ? deep
+                        ? "rgba(34,46,60,0.7)"
+                        : "rgba(48,62,78,0.62)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(66,86,112,0.72)"
+                          : "rgba(82,102,130,0.66)"
+                        : overcastDay
+                          ? "rgba(102,122,150,0.58)"
+                          : "rgba(132,152,178,0.46)"
+                  }
+                  opacity={Math.min(
+                    heavyOvercast
+                      ? deep
+                        ? 0.3
+                        : 0.24
+                      : overcastDay
+                        ? 0.2
+                        : darkMode && deep
+                          ? 0.26
+                          : 0.18,
+                    0.06 + c.shadeBias * 0.06,
+                  )}
+                />
+              </Fragment>
+            )),
+          )}
+        </Group>
+      </Canvas>
+    </View>
+  );
+});
 
 /**
  * Skia-only heat: soft blurred circles rising (no rectangular gradient band).
@@ -661,10 +1070,262 @@ export const HeatMovingGradient = memo(function HeatMovingGradient({
   );
 });
 
+const THUNDER_MS = 4800;
+
+/** Peak opacity in [t0,t1] with optional secondary flicker at t2 (short). Worklet-safe. */
+function flashPeak(t: number, t0: number, t1: number, peak: number): number {
+  "worklet";
+  if (t < t0 || t > t1) {
+    return 0;
+  }
+  const mid = (t0 + t1) * 0.5;
+  const half = (t1 - t0) * 0.5;
+  const u = 1 - Math.abs(t - mid) / half;
+  return Math.max(0, u) * peak;
+}
+
+/** Triangular fade window for bolt visibility. */
+function boltWindow(t: number, a: number, b: number, peak: number): number {
+  "worklet";
+  if (t < a || t > b) {
+    return 0;
+  }
+  const mid = (a + b) * 0.5;
+  const half = (b - a) * 0.5;
+  const u = 1 - Math.abs(t - mid) / half;
+  return Math.max(0, u) * peak;
+}
+
+export const ThunderLightningLayer = memo(function ThunderLightningLayer() {
+  const { width, height } = useWindowDimensions();
+  const pulse = useSharedValue(0);
+
+  const hapticStrike = useCallback(() => {
+    if (Platform.OS === "web") {
+      return;
+    }
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  }, []);
+
+  const hapticRumble = useCallback(() => {
+    if (Platform.OS === "web") {
+      return;
+    }
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, []);
+
+  useEffect(() => {
+    pulse.value = 0;
+    pulse.value = withRepeat(
+      withTiming(1, { duration: THUNDER_MS, easing: Easing.linear }),
+      -1,
+      false,
+    );
+  }, [pulse]);
+
+  /** Vibrate when each bolt window begins (pulse crosses threshold upward). */
+  useAnimatedReaction(
+    () => pulse.value,
+    (t, prev) => {
+      if (prev === undefined || prev === null) {
+        return;
+      }
+      if (prev > t && prev > 0.92) {
+        return;
+      }
+      if (prev < 0.205 && t >= 0.205) {
+        runOnJS(hapticStrike)();
+      }
+      if (prev < 0.595 && t >= 0.595) {
+        runOnJS(hapticRumble)();
+      }
+      if (prev < 0.795 && t >= 0.795) {
+        runOnJS(hapticRumble)();
+      }
+    },
+  );
+
+  /** Sky flash: sharp peaks synced to bolts (not a flat wash); extra white on strike beats. */
+  const flashOpacity = useDerivedValue(() => {
+    const t = pulse.value;
+    let o = flashPeak(t, 0.02, 0.06, 0.1);
+    o += boltWindow(t, 0.205, 0.295, 0.72);
+    o += boltWindow(t, 0.595, 0.69, 0.58);
+    o += boltWindow(t, 0.795, 0.875, 0.48);
+    return Math.min(0.98, o);
+  });
+
+  /** Main strike — large, dominant. */
+  const boltMainOpacity = useDerivedValue(() =>
+    boltWindow(pulse.value, 0.205, 0.295, 1),
+  );
+  /** Secondary strike — different timing + position. */
+  const boltSideOpacity = useDerivedValue(() =>
+    boltWindow(pulse.value, 0.595, 0.69, 0.96),
+  );
+  /** Distant fork — smaller, later. */
+  const boltFarOpacity = useDerivedValue(() =>
+    boltWindow(pulse.value, 0.795, 0.875, 0.82),
+  );
+
+  const lightningPaths = useMemo(() => {
+    if (width < 32 || height < 32) {
+      return null;
+    }
+    const w = width;
+    const h = height;
+    const topY = -h * 0.04;
+    const m0x = w * 0.52;
+    const m1x = m0x - w * 0.11;
+    const m2x = m0x + w * 0.09;
+    const m3x = m1x - w * 0.08;
+    const m4x = m2x + w * 0.12;
+    const y0 = topY;
+    const y1 = h * 0.14;
+    const y2 = h * 0.3;
+    const y3 = h * 0.46;
+    const y4 = h * 0.58;
+
+    const main = Skia.Path.Make();
+    main.moveTo(m0x, y0);
+    main.lineTo(m1x, y1);
+    main.lineTo(m2x, y2);
+    main.lineTo(m3x, y3);
+    main.lineTo(m4x, y4);
+
+    const fork1 = Skia.Path.Make();
+    fork1.moveTo(m2x, y2);
+    fork1.lineTo(m1x - w * 0.14, y2 + h * 0.08);
+
+    const fork2 = Skia.Path.Make();
+    fork2.moveTo(m4x, y4);
+    fork2.lineTo(m4x + w * 0.07, y4 + h * 0.06);
+
+    const s0x = w * 0.18;
+    const s1x = s0x + w * 0.14;
+    const s2x = s0x + w * 0.04;
+    const s3x = s2x - w * 0.1;
+    const sy0 = topY + h * 0.02;
+    const sy1 = h * 0.2;
+    const sy2 = h * 0.42;
+    const sy3 = h * 0.52;
+
+    const side = Skia.Path.Make();
+    side.moveTo(s0x, sy0);
+    side.lineTo(s1x, sy1);
+    side.lineTo(s2x, sy2);
+    side.lineTo(s3x, sy3);
+
+    const sideFork = Skia.Path.Make();
+    sideFork.moveTo(s1x, sy1);
+    sideFork.lineTo(s0x - w * 0.06, sy1 + h * 0.12);
+
+    const f0x = w * 0.82;
+    const f1x = f0x - w * 0.06;
+    const f2x = f1x + w * 0.04;
+    const fy0 = topY;
+    const fy1 = h * 0.26;
+    const fy2 = h * 0.44;
+
+    const far = Skia.Path.Make();
+    far.moveTo(f0x, fy0);
+    far.lineTo(f1x, fy1);
+    far.lineTo(f2x, fy2);
+
+    return { main, fork1, fork2, side, sideFork, far };
+  }, [width, height]);
+
+  if (width < 32 || height < 32 || !lightningPaths) {
+    return null;
+  }
+
+  const { main, fork1, fork2, side, sideFork, far } = lightningPaths;
+
+  const strokeRound = {
+    style: "stroke" as const,
+    strokeJoin: "round" as const,
+    strokeCap: "round" as const,
+  };
+
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
+      <Canvas style={{ width, height, flex: 1 }} pointerEvents="none">
+        <Group opacity={flashOpacity} blendMode="plus">
+          <Rect x={0} y={0} width={width} height={height} color="rgba(255,255,255,0.97)" />
+        </Group>
+
+        <Group opacity={boltMainOpacity} blendMode="plus">
+          <Group>
+            <BlurMask blur={10} style="solid" />
+            <Path
+              path={main}
+              {...strokeRound}
+              strokeWidth={18}
+              color="rgba(255,255,255,0.45)"
+            />
+            <Path
+              path={fork1}
+              {...strokeRound}
+              strokeWidth={12}
+              color="rgba(255,255,255,0.4)"
+            />
+            <Path
+              path={fork2}
+              {...strokeRound}
+              strokeWidth={11}
+              color="rgba(255,255,255,0.38)"
+            />
+          </Group>
+          <Path path={main} {...strokeRound} strokeWidth={7} color="#ffffff" />
+          <Path path={fork1} {...strokeRound} strokeWidth={5} color="#ffffff" />
+          <Path path={fork2} {...strokeRound} strokeWidth={4.5} color="#ffffff" />
+        </Group>
+
+        <Group opacity={boltSideOpacity} blendMode="plus">
+          <Group>
+            <BlurMask blur={8} style="solid" />
+            <Path
+              path={side}
+              {...strokeRound}
+              strokeWidth={14}
+              color="rgba(255,255,255,0.42)"
+            />
+            <Path
+              path={sideFork}
+              {...strokeRound}
+              strokeWidth={10}
+              color="rgba(255,255,255,0.38)"
+            />
+          </Group>
+          <Path path={side} {...strokeRound} strokeWidth={5.5} color="#ffffff" />
+          <Path path={sideFork} {...strokeRound} strokeWidth={4} color="#ffffff" />
+        </Group>
+
+        <Group opacity={boltFarOpacity} blendMode="plus">
+          <Group>
+            <BlurMask blur={6} style="solid" />
+            <Path
+              path={far}
+              {...strokeRound}
+              strokeWidth={11}
+              color="rgba(255,255,255,0.4)"
+            />
+          </Group>
+          <Path path={far} {...strokeRound} strokeWidth={4.5} color="#ffffff" />
+        </Group>
+      </Canvas>
+    </View>
+  );
+});
+
 export const WeatherAtmosphere = memo(function WeatherAtmosphere({
   condition,
+  rainVisualWeight = 1,
+  rainScrollMs = ATMOSPHERE_RAIN_MS,
 }: {
   condition: WeatherCondition;
+  rainVisualWeight?: number;
+  rainScrollMs?: number;
 }) {
   const { width, height } = useWindowDimensions();
   const rainSync = useRainAtmosphereSync();
@@ -677,13 +1338,13 @@ export const WeatherAtmosphere = memo(function WeatherAtmosphere({
     fallbackScroll.value = 0;
     fallbackScroll.value = withRepeat(
       withTiming(height, {
-        duration: ATMOSPHERE_RAIN_MS,
+        duration: rainScrollMs,
         easing: Easing.linear,
       }),
       -1,
       false,
     );
-  }, [condition, fallbackScroll, height, rainSync]);
+  }, [condition, fallbackScroll, height, rainScrollMs, rainSync]);
 
   if (Platform.OS === "web") {
     return null;
@@ -691,7 +1352,14 @@ export const WeatherAtmosphere = memo(function WeatherAtmosphere({
 
   if (condition === "rain") {
     const scroll = rainSync?.scroll ?? fallbackScroll;
-    return <RainLayer scroll={scroll} width={width} height={height} />;
+    return (
+      <RainLayer
+        scroll={scroll}
+        visualWeight={rainVisualWeight}
+        width={width}
+        height={height}
+      />
+    );
   }
 
   if (condition === "snow") {

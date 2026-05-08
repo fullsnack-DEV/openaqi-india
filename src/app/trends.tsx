@@ -19,7 +19,7 @@ import { SourceStamp } from "@/components/openaqi/source-stamp";
 import { OpenAqiTokens } from "@/constants/theme";
 import { buildExposureSegments, calculateAqi, getStationName } from "@/domain/aqi";
 import { mergeAtmosphereCondition } from "@/domain/open-meteo-weather";
-import { useDisplayWeatherCondition } from "@/hooks/use-display-weather-condition";
+import { useAtmospherePresentation } from "@/hooks/use-atmosphere-presentation";
 
 export default function TrendsScreen() {
   const stationsQuery = useLatestStationsQuery();
@@ -50,11 +50,14 @@ export default function TrendsScreen() {
     () => mergeAtmosphereCondition(nearest?.station, openMeteoQuery.data),
     [nearest?.station, openMeteoQuery.data],
   );
-  const condition = useDisplayWeatherCondition(mergedCondition);
+  const atmosphere = useAtmospherePresentation(
+    mergedCondition,
+    openMeteoQuery.data,
+  );
 
   return (
     <Screen
-      condition={condition}
+      atmosphere={atmosphere}
       latitude={nearest?.station?.lat ?? null}
       longitude={nearest?.station?.lon ?? null}
       style={styles.screen}
