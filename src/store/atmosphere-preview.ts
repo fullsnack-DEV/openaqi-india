@@ -7,7 +7,9 @@ export type AtmospherePreviewMode =
   | "cloudy"
   | "cloudy-plus"
   | "cloudy-dark"
+  | "lightning"
   | "thunder"
+  | "thunderstorm"
   | "rain"
   | "summer"
   | "winter"
@@ -60,7 +62,13 @@ export function resolveDisplayWeatherCondition(
   if (mode === "cloudy-dark") {
     return "haze";
   }
+  if (mode === "lightning") {
+    return "haze";
+  }
   if (mode === "thunder") {
+    return "rain";
+  }
+  if (mode === "thunderstorm") {
     return "rain";
   }
   if (mode === "summer") {

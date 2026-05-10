@@ -26,6 +26,11 @@ type AqiNumberProps = {
   snowInteractive?: boolean;
   /** Skia fire bloom over the numerals when station air is hot. */
   tempCelsius?: number | null;
+  /**
+   * When false, digit heat from live °C≥35 is off (e.g. atmosphere test chips).
+   * Condition-driven heat via {@link heatInteractive} is unchanged.
+   */
+  heatFromLiveTemperature?: boolean;
 };
 
 export function AqiNumber({
@@ -34,6 +39,7 @@ export function AqiNumber({
   rainInteractive,
   snowInteractive,
   tempCelsius,
+  heatFromLiveTemperature = true,
 }: AqiNumberProps) {
   const target = aqi?.value ?? 0;
   const isHotTemperature =
@@ -41,7 +47,10 @@ export function AqiNumber({
   const shouldShowHeat =
     !rainInteractive &&
     !snowInteractive &&
-    Boolean(heatInteractive || isHotTemperature);
+    Boolean(
+      heatInteractive ||
+        (heatFromLiveTemperature && isHotTemperature),
+    );
   const precipMode: "rain" | "snow" | null = rainInteractive
     ? "rain"
     : snowInteractive

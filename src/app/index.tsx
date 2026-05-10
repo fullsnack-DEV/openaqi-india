@@ -25,6 +25,7 @@ import { mergeAtmosphereCondition } from "@/domain/open-meteo-weather";
 import { useAtmospherePresentation } from "@/hooks/use-atmosphere-presentation";
 import { useIsNight } from "@/hooks/use-is-night";
 import { useRotatingAirCopy } from "@/hooks/use-rotating-air-copy";
+import { useAtmospherePreviewStore } from "@/store/atmosphere-preview";
 
 const DAY_CLOUD_TEXT_COLOR = "#122a3a";
 
@@ -62,6 +63,7 @@ export default function NearbyScreen() {
     ? station.provider.toUpperCase()
     : "OAQ";
   const sourceStatus = isStale(station?.last_seen) ? "stale" : "verified";
+  const atmospherePreviewMode = useAtmospherePreviewStore((s) => s.mode);
 
   return (
     <Screen
@@ -69,6 +71,7 @@ export default function NearbyScreen() {
       atmosphere={atmosphere}
       latitude={station?.lat ?? null}
       longitude={station?.lon ?? null}
+      scrollable={false}
       style={styles.screen}
       tempCelsius={station?.temp ?? null}
     >
@@ -105,6 +108,7 @@ export default function NearbyScreen() {
       <View style={styles.aqiBlock}>
         <AqiNumber
           aqi={aqi}
+          heatFromLiveTemperature={atmospherePreviewMode === "auto"}
           heatInteractive={condition === "heat"}
           rainInteractive={condition === "rain"}
           snowInteractive={condition === "snow"}
@@ -152,6 +156,7 @@ export default function NearbyScreen() {
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
     paddingBottom: 92,
   },
   topRow: {

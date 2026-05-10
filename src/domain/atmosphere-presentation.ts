@@ -146,13 +146,17 @@ export function buildAtmospherePresentation(
       cloudDeck = "heavy";
     } else if (mode === "cloudy") {
       cloudDeck = "default";
+    } else if (mode === "lightning") {
+      cloudDeck = "heavy";
+    } else if (mode === "thunderstorm") {
+      cloudDeck = "heavy";
     }
 
     const rainLike = condition === "rain";
     let rainVisualWeight = 1;
     let rainScrollMs = RAIN_SCROLL_BASE_MS;
     if (rainLike) {
-      if (mode === "thunder") {
+      if (mode === "thunder" || mode === "thunderstorm") {
         rainVisualWeight = 0.98;
         rainScrollMs = Math.round(RAIN_SCROLL_BASE_MS * 0.84);
       } else if (mode === "rain") {
@@ -163,7 +167,7 @@ export function buildAtmospherePresentation(
 
     return {
       condition,
-      showThunder: mode === "thunder",
+      showThunder: mode === "thunder" || mode === "thunderstorm",
       cloudDeck,
       rainVisualWeight,
       rainScrollMs,

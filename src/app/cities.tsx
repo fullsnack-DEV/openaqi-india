@@ -53,6 +53,7 @@ export default function CitiesScreen() {
       atmosphere={atmosphere}
       latitude={locationQuery.data?.lat ?? null}
       longitude={locationQuery.data?.lon ?? null}
+      scrollable={false}
       style={styles.screen}
     >
       <View style={styles.header}>
@@ -82,6 +83,7 @@ export default function CitiesScreen() {
         data={stations}
         keyExtractor={(item) => `${item.provider}-${item.id}`}
         showsVerticalScrollIndicator={false}
+        style={styles.listFlex}
         contentContainerStyle={styles.list}
         renderItem={({ item }) => (
           <StationRow station={item} saved={isSaved(item.id)} onSave={() => togglePlace({
@@ -135,6 +137,10 @@ const styles = StyleSheet.create({
   screen: {
     paddingBottom: 92,
     gap: 16,
+    flex: 1,
+  },
+  listFlex: {
+    flex: 1,
   },
   header: {
     paddingTop: 8,

@@ -12,6 +12,7 @@ import {
   Snowflake,
   Sun,
   SunMedium,
+  Zap,
 } from "lucide-react-native";
 import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -43,7 +44,17 @@ const PREVIEW_OPTIONS: {
   { mode: "cloudy", label: "Cloudy", hint: "Overcast moving clouds" },
   { mode: "cloudy-plus", label: "Cloudy+", hint: "Heavier cloud cover and dimmer sky" },
   { mode: "cloudy-dark", label: "Cloudy Dark", hint: "Storm-like dark cloud pass" },
-  { mode: "thunder", label: "Thunder", hint: "Dark clouds, rain, and lightning flashes" },
+  {
+    mode: "lightning",
+    label: "Lightning",
+    hint: "Sheet lightning glow inside clouds (like Summer / Winter)",
+  },
+  { mode: "thunder", label: "Thunder", hint: "Rain and softer glow inside clouds (no fork bolt)" },
+  {
+    mode: "thunderstorm",
+    label: "Thunderstorm",
+    hint: "Heavy rain with fork lightning and full sheet glow",
+  },
   { mode: "rain", label: "Rain", hint: "Monsoon backdrop" },
   { mode: "summer", label: "Summer", hint: "Heat haze + vapour" },
   { mode: "winter", label: "Winter", hint: "Cool snow tones" },
@@ -67,8 +78,12 @@ function PreviewChipIcon({
         ? "rgba(158, 178, 196, 0.96)"
       : mode === "cloudy-dark"
         ? "rgba(132, 146, 162, 0.95)"
+      : mode === "lightning"
+        ? "rgba(255, 230, 140, 0.95)"
       : mode === "thunder"
         ? "rgba(238, 192, 96, 0.92)"
+      : mode === "thunderstorm"
+        ? "rgba(255, 210, 120, 0.95)"
       : mode === "summer"
         ? OpenAqiTokens.color.amber
         : mode === "winter"
@@ -89,8 +104,12 @@ function PreviewChipIcon({
       return <Cloud color={c} size={size} />;
     case "cloudy-dark":
       return <CloudMoon color={c} size={size} />;
+    case "lightning":
+      return <Zap color={c} size={size} />;
     case "thunder":
       return <CloudLightning color={c} size={size} />;
+    case "thunderstorm":
+      return <CloudRain color={c} size={size} />;
     case "summer":
       return <CloudSun color={c} size={size} />;
     case "winter":
@@ -205,10 +224,10 @@ export default function MoreScreen() {
           <View style={styles.previewHeaderText}>
             <AppText variant="bodyStrong">Season & weather preview</AppText>
             <AppText variant="caption">
-              Try cloudy, cloudy+, cloudy dark, thunder, rain, summer heat,
-              winter snow, or clear sun on every tab. Auto blends Open-Meteo
-              (WMO codes at the station) with station sensors when you open
-              Nearby or Trends.
+              Try cloudy, lightning (intracloud glow), thunder (sheet-only), thunderstorm
+              (rain + fork + glow), rain, summer heat, winter snow, or clear sun on every
+              tab. Auto blends Open-Meteo (WMO codes at the station) with station sensors
+              when you open Nearby or Trends.
             </AppText>
           </View>
         </View>

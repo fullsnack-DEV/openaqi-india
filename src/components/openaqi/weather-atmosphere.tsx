@@ -4,6 +4,7 @@ import {
     Circle,
     Group,
     Line,
+    LinearGradient,
     Path,
     Rect,
     Skia,
@@ -17,12 +18,14 @@ import { Fragment, memo, useCallback, useEffect, useMemo } from "react";
 import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import {
+    cancelAnimation,
     Easing,
     runOnJS,
     useAnimatedReaction,
     useDerivedValue,
     useSharedValue,
     withRepeat,
+    withSequence,
     withTiming,
 } from "react-native-reanimated";
 
@@ -34,6 +37,30 @@ import {
 import { useRainAtmosphereSync } from "./rain-atmosphere-context";
 
 import { WeatherCondition } from "@/domain/types";
+
+/** Peak opacity in [t0,t1] with optional secondary flicker. Worklet-safe. */
+function flashPeak(t: number, t0: number, t1: number, peak: number): number {
+  "worklet";
+  if (t < t0 || t > t1) {
+    return 0;
+  }
+  const mid = (t0 + t1) * 0.5;
+  const half = (t1 - t0) * 0.5;
+  const u = 1 - Math.abs(t - mid) / half;
+  return Math.max(0, u) * peak;
+}
+
+/** Triangular fade window for bolt / branch visibility. */
+function boltWindow(t: number, a: number, b: number, peak: number): number {
+  "worklet";
+  if (t < a || t > b) {
+    return 0;
+  }
+  const mid = (a + b) * 0.5;
+  const half = (b - a) * 0.5;
+  const u = 1 - Math.abs(t - mid) / half;
+  return Math.max(0, u) * peak;
+}
 
 type LayerProps = {
   width: number;
@@ -599,6 +626,8 @@ function buildCloudClusters(
   width: number,
   height: number,
   densityBoost: number = 1,
+  /** Higher floor when Lightning preview wants a packed deck (still capped at 8). */
+  minMasses: number = 4,
 ) {
   const list: CloudCluster[] = [];
   let s = 320315767 >>> 0;
@@ -609,7 +638,10 @@ function buildCloudClusters(
   };
   const count = Math.min(
     8,
-    Math.max(4, Math.round(Math.floor(width / 180) * Math.max(0.82, densityBoost))),
+    Math.max(
+      minMasses,
+      Math.round(Math.floor(width / 180) * Math.max(0.82, densityBoost)),
+    ),
   );
   const slots = 14;
   const occupied = new Set<number>();
@@ -652,6 +684,183 @@ function buildCloudClusters(
   return list;
 }
 
+const INTRACLOUD_FLASH_SLOTS = 8;
+
+/** Stable RNG for bolt geometry per cluster (stable across frames). */
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = Math.imul(a ^ (a >>> 15), a | 1);
+    a ^= a + Math.imul(a ^ (a >>> 7), a | 61);
+    return ((a ^ (a >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Linear sheet streak — bright thin core across width (not round). */
+const INTRACLOUD_STREAK_GRADIENT_POS = [0, 0.5, 1];
+
+type IntracloudGlowPod = {
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  angleRad: number;
+  gradStart: ReturnType<typeof vec>;
+  gradEnd: ReturnType<typeof vec>;
+  colors: string[];
+};
+
+/**
+ * Elongated rectangular glow — random thin ↔ thick, slight tilt (sheet lightning).
+ * Gradient runs across the narrow axis so the bright band is a line, not a disc.
+ */
+function buildIntracloudGlowStreak(
+  anchorX: number,
+  anchorY: number,
+  scale: number,
+  rnd: () => number,
+  dramaticStorm: boolean,
+  intenseLightning: boolean,
+): IntracloudGlowPod {
+  const thickMul = intenseLightning ? 1.12 : 1;
+  const tMin = 3.5;
+  const tMax = intenseLightning ? 32 : 28;
+  const thickness = (tMin + rnd() * (tMax - tMin)) * scale * thickMul;
+
+  const lenMin = 36;
+  const lenMax = intenseLightning ? 124 : 102;
+  const length = (lenMin + rnd() * (lenMax - lenMin)) * scale;
+
+  const horizontal = rnd() > 0.4;
+  const w = horizontal ? length : thickness;
+  const h = horizontal ? thickness : length;
+
+  const angleRad = horizontal
+    ? (rnd() - 0.5) * 0.9
+    : -Math.PI / 2 + (rnd() - 0.5) * 1;
+
+  const cx = anchorX;
+  const cy = anchorY;
+
+  const verticalLong = h >= w;
+  const gradStart = verticalLong
+    ? vec(cx - w / 2, cy)
+    : vec(cx, cy - h / 2);
+  const gradEnd = verticalLong
+    ? vec(cx + w / 2, cy)
+    : vec(cx, cy + h / 2);
+
+  const colors = intenseLightning
+    ? [
+        "rgba(195,228,255,0)",
+        "rgba(255,255,252,0.88)",
+        "rgba(195,228,255,0)",
+      ]
+    : dramaticStorm
+      ? [
+          "rgba(188,218,252,0)",
+          "rgba(255,252,248,0.72)",
+          "rgba(188,218,252,0)",
+        ]
+      : [
+          "rgba(175,205,248,0)",
+          "rgba(248,252,255,0.58)",
+          "rgba(175,205,248,0)",
+        ];
+
+  return {
+    cx,
+    cy,
+    w,
+    h,
+    angleRad,
+    gradStart,
+    gradEnd,
+    colors,
+  };
+}
+
+/**
+ * Tiny irregular glow patches inside each cloud mass — elongated streaks
+ * (thin/thick), never circular.
+ */
+function buildIntracloudGlowPods(
+  c: CloudCluster,
+  clusterIndex: number,
+  dramaticStorm: boolean,
+  intenseLightning: boolean,
+): IntracloudGlowPod[] {
+  const rnd = mulberry32(
+    (clusterIndex + 1) * 978689101 + Math.round(c.cx * 0.01),
+  );
+  const scale = c.scale;
+  const storm = dramaticStorm;
+  const anchorX = c.cx + c.puffBias * 0.07 * scale;
+  const anchorY = c.cy + (14 + rnd() * 12) * scale;
+
+  const pods: IntracloudGlowPod[] = [];
+  const nPods = intenseLightning
+    ? 3 + (rnd() > 0.55 ? 1 : 0)
+    : 1 + (rnd() > 0.52 ? 1 : 0);
+
+  for (let p = 0; p < nPods; p += 1) {
+    const spread = p === 0 ? 0.55 : 1;
+    const ox = ((rnd() - 0.5) * 28 + (p - 1) * 14) * scale * spread;
+    const oy = ((rnd() - 0.5) * 20 - p * 6 * rnd()) * scale;
+    pods.push(
+      buildIntracloudGlowStreak(
+        anchorX + ox,
+        anchorY + oy,
+        scale,
+        rnd,
+        storm,
+        intenseLightning,
+      ),
+    );
+  }
+
+  return pods;
+}
+
+type IntracloudClusterTilesProps = {
+  tile: number;
+  pods: IntracloudGlowPod[];
+  flashSv: SharedValue<number>;
+};
+
+/** Bridges Reanimated → Skia opacity so flashes repaint reliably. */
+function IntracloudClusterTiles({
+  tile,
+  pods,
+  flashSv,
+}: IntracloudClusterTilesProps) {
+  const opacity = useDerivedValue(() => flashSv.value);
+  return (
+    <Group matrix={translate(tile, 0)} opacity={opacity}>
+      {pods.map((pod, pi) => (
+        <Group
+          key={`icp-${pi}`}
+          matrix={rotateZ(pod.angleRad, { x: pod.cx, y: pod.cy })}
+        >
+          <Rect
+            height={pod.h}
+            width={pod.w}
+            x={pod.cx - pod.w / 2}
+            y={pod.cy - pod.h / 2}
+          >
+            <LinearGradient
+              colors={pod.colors}
+              end={pod.gradEnd}
+              positions={INTRACLOUD_STREAK_GRADIENT_POS}
+              start={pod.gradStart}
+            />
+          </Rect>
+        </Group>
+      ))}
+    </Group>
+  );
+}
+
 const CLOUD_SMOKE_MS = 9_000;
 
 export const CloudSmokeLayer = memo(function CloudSmokeLayer({
@@ -660,6 +869,9 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
   densityBoost,
   heavyOvercast,
   deckTint,
+  intracloudLightning,
+  intracloudFlashStrength = "full",
+  dramaticStorm,
 }: {
   darkMode?: boolean;
   overcastDay?: boolean;
@@ -667,16 +879,68 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
   heavyOvercast?: boolean;
   /** Deeper ink for Cloudy Dark / Cloudy+ daytime previews. */
   deckTint?: "normal" | "deep";
+  /**
+   * Diffuse sheet lightning inside the cloud mass (drifts with the same matrix as smoke).
+   * Use for haze / overcast; omit when full thunder strikes are already shown.
+   */
+  intracloudLightning?: boolean;
+  /** `subtle` = dimmer, less frequent flashes (e.g. Thunder preview without fork lightning). */
+  intracloudFlashStrength?: "full" | "subtle";
+  /** Reference thunderstorm: navy masses, stronger sheet pulses, focal glow lower-center. */
+  dramaticStorm?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
   const drift = useSharedValue(0);
   const travel = width;
 
+  const icFlash0 = useSharedValue(0);
+  const icFlash1 = useSharedValue(0);
+  const icFlash2 = useSharedValue(0);
+  const icFlash3 = useSharedValue(0);
+  const icFlash4 = useSharedValue(0);
+  const icFlash5 = useSharedValue(0);
+  const icFlash6 = useSharedValue(0);
+  const icFlash7 = useSharedValue(0);
+  const icFlash = [
+    icFlash0,
+    icFlash1,
+    icFlash2,
+    icFlash3,
+    icFlash4,
+    icFlash5,
+    icFlash6,
+    icFlash7,
+  ];
+
+  const flashTier = intracloudLightning
+    ? intracloudFlashStrength
+    : "off";
+  const intenseIntracloudPods = flashTier === "full";
+
   const clusters = useMemo(
-    () => buildCloudClusters(width, height, densityBoost ?? 1),
-    [width, height, densityBoost],
+    () =>
+      buildCloudClusters(
+        width,
+        height,
+        densityBoost ?? 1,
+        intracloudLightning ? (intenseIntracloudPods ? 6 : 5) : 4,
+      ),
+    [width, height, densityBoost, intracloudLightning, intenseIntracloudPods],
   );
   const tileOffsets = useMemo(() => [-travel, 0, travel], [travel]);
+
+  const intracloudPods = useMemo(
+    () =>
+      clusters.map((c, i) =>
+        buildIntracloudGlowPods(
+          c,
+          i,
+          Boolean(dramaticStorm),
+          intenseIntracloudPods,
+        ),
+      ),
+    [clusters, dramaticStorm, intenseIntracloudPods],
+  );
 
   useEffect(() => {
     drift.value = 0;
@@ -690,6 +954,85 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
     );
   }, [drift, travel]);
 
+  useEffect(() => {
+    if (!intracloudLightning) {
+      icFlash.forEach((sv) => {
+        cancelAnimation(sv);
+        sv.value = 0;
+      });
+      return;
+    }
+    let cancelled = false;
+    const timeouts: ReturnType<typeof setTimeout>[] = [];
+
+    const schedulePulse = (slot: number, delayMs: number) => {
+      const id = setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        const sv = icFlash[slot];
+        const full = flashTier === "full";
+        const subtle = flashTier === "subtle";
+        let peak: number;
+        let d1: number;
+        let d2: number;
+        let d3: number;
+        let d4: number;
+        let pause: number;
+        if (full) {
+          peak = 0.78 + Math.random() * 0.2;
+          d1 = 14 + Math.random() * 18;
+          d2 = 18 + Math.random() * 32;
+          d3 = 22 + Math.random() * 28;
+          d4 = 85 + Math.random() * 140;
+          pause = 90 + Math.random() * 2400;
+        } else if (subtle) {
+          peak = 0.18 + Math.random() * 0.14;
+          d1 = 18 + Math.random() * 16;
+          d2 = 22 + Math.random() * 26;
+          d3 = 30 + Math.random() * 38;
+          d4 = 140 + Math.random() * 220;
+          pause = 900 + Math.random() * 7200;
+        } else {
+          peak = dramaticStorm
+            ? 0.62 + Math.random() * 0.36
+            : 0.45 + Math.random() * 0.4;
+          d1 = 18 + Math.random() * 22;
+          d2 = 22 + Math.random() * 42;
+          d3 = 26 + Math.random() * 34;
+          d4 = 95 + Math.random() * 175;
+          pause = 260 + Math.random() * 5600;
+        }
+        sv.value = withSequence(
+          withTiming(peak, {
+            duration: d1,
+            easing: Easing.out(Easing.cubic),
+          }),
+          withTiming(peak * (0.06 + Math.random() * 0.12), { duration: d2 }),
+          withTiming(peak * (0.38 + Math.random() * 0.32), { duration: d3 }),
+          withTiming(0, { duration: d4, easing: Easing.in(Easing.quad) }),
+        );
+        const cycle = d1 + d2 + d3 + d4;
+        schedulePulse(slot, cycle + pause);
+      }, delayMs);
+      timeouts.push(id);
+    };
+
+    const n = Math.min(clusters.length, INTRACLOUD_FLASH_SLOTS);
+    for (let s = 0; s < n; s += 1) {
+      schedulePulse(s, s * 50 + Math.random() * 220);
+    }
+
+    return () => {
+      cancelled = true;
+      timeouts.forEach(clearTimeout);
+      icFlash.forEach((sv) => {
+        cancelAnimation(sv);
+        sv.value = 0;
+      });
+    };
+  }, [clusters.length, dramaticStorm, flashTier, intracloudLightning]);
+
   const smokeMatrix = useDerivedValue(() => translate(drift.value, 0));
 
   if (width < 32 || height < 32) {
@@ -697,40 +1040,58 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
   }
 
   const deep = deckTint === "deep";
+  const intracloudGlowBump =
+    flashTier === "full" ? 0.06 : flashTier === "subtle" ? 0.022 : 0;
+  const intracloudBlurTrim =
+    flashTier === "full" ? 1 : flashTier === "subtle" ? 0.35 : 0;
+
+  const cloudMassOpacity = Math.min(
+    0.97,
+    (darkMode
+      ? deep
+        ? 0.86
+        : 0.8
+      : heavyOvercast
+        ? deep
+          ? 0.94
+          : 0.92
+        : overcastDay
+          ? 0.88
+          : 0.82) +
+      (dramaticStorm ? 0.07 : 0) +
+      intracloudGlowBump,
+  );
+
+  const cloudBlur = Math.max(
+    8,
+    (darkMode ? (deep ? 13 : 12) : heavyOvercast ? (deep ? 13 : 12) : overcastDay ? 11 : 10) -
+      (dramaticStorm ? 1 : 0) -
+      intracloudBlurTrim,
+  );
+
+  const st = Boolean(dramaticStorm);
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
       <Canvas style={{ width, height, flex: 1 }} pointerEvents="none">
+        {/* Body + underbelly only — outer rim/shell is drawn again after lightning */}
         <Group
-          blendMode={darkMode ? "screen" : "screen"}
+          blendMode="screen"
           matrix={smokeMatrix}
-          opacity={
-            darkMode
-              ? deep
-                ? 0.86
-                : 0.8
-              : heavyOvercast
-                ? deep
-                  ? 0.94
-                  : 0.92
-                : overcastDay
-                  ? 0.88
-                  : 0.82
-          }
+          opacity={cloudMassOpacity}
         >
-          <BlurMask
-            blur={darkMode ? (deep ? 13 : 12) : heavyOvercast ? (deep ? 13 : 12) : overcastDay ? 11 : 10}
-            style="normal"
-          />
+          <BlurMask blur={cloudBlur} style="normal" />
           {tileOffsets.map((tile) =>
             clusters.map((c, i) => (
-              <Fragment key={`cc-${tile}-${i}`}>
+              <Fragment key={`cc-body-${tile}-${i}`}>
                 <Circle
                   cx={c.cx + tile}
                   cy={c.cy + 24 * c.scale}
                   r={96 * c.scale}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(18,26,44,0.93)"
+                      : darkMode
                       ? deep
                         ? "rgba(56,68,88,0.8)"
                         : "rgba(72,86,104,0.74)"
@@ -761,7 +1122,9 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
                   cy={c.cy + (12 + c.flankShift * 0.08) * c.scale}
                   r={66 * c.scale * c.capSpread}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(42,58,88,0.88)"
+                      : darkMode
                       ? deep
                         ? "rgba(148,168,188,0.62)"
                         : "rgba(186,202,220,0.56)"
@@ -792,7 +1155,9 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
                   cy={c.cy - 1 * c.scale}
                   r={74 * c.scale}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(38,54,82,0.9)"
+                      : darkMode
                       ? deep
                         ? "rgba(122,148,172,0.8)"
                         : "rgba(152,172,194,0.76)"
@@ -823,7 +1188,9 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
                   cy={c.cy + (13 - c.flankShift * 0.06) * c.scale}
                   r={62 * c.scale * c.capSpread}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(44,62,92,0.86)"
+                      : darkMode
                       ? deep
                         ? "rgba(138,158,182,0.68)"
                         : "rgba(172,192,214,0.62)"
@@ -850,73 +1217,13 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
                   }
                 />
                 <Circle
-                  cx={c.cx + 8 * c.scale + tile}
-                  cy={c.cy + c.rimLift * c.scale}
-                  r={44 * c.scale}
-                  color={
-                    darkMode
-                      ? deep
-                        ? "rgba(200,216,232,0.36)"
-                        : "rgba(244,250,255,0.44)"
-                      : heavyOvercast
-                        ? deep
-                          ? "rgba(168,188,210,0.52)"
-                          : "rgba(194,210,228,0.56)"
-                        : overcastDay
-                          ? "rgba(220,232,244,0.58)"
-                          : "rgba(255,255,255,0.64)"
-                  }
-                  opacity={
-                    darkMode
-                      ? deep
-                        ? 0.16
-                        : 0.2
-                      : heavyOvercast
-                        ? deep
-                          ? 0.22
-                          : 0.24
-                        : overcastDay
-                          ? 0.26
-                          : 0.3
-                  }
-                />
-                <Circle
-                  cx={c.cx + (68 + c.flankShift * 0.4) * c.scale + tile}
-                  cy={c.cy + 12 * c.scale}
-                  r={54 * c.scale}
-                  color={
-                    darkMode
-                      ? deep
-                        ? "rgba(188,204,222,0.26)"
-                        : "rgba(236,244,252,0.3)"
-                      : heavyOvercast
-                        ? deep
-                          ? "rgba(152,174,198,0.34)"
-                          : "rgba(176,194,214,0.3)"
-                        : overcastDay
-                          ? "rgba(206,220,236,0.24)"
-                          : "rgba(236,244,252,0.2)"
-                  }
-                  opacity={
-                    darkMode
-                      ? deep
-                        ? 0.13
-                        : 0.11
-                      : heavyOvercast
-                        ? deep
-                          ? 0.14
-                          : 0.12
-                        : overcastDay
-                          ? 0.1
-                          : 0.09
-                  }
-                />
-                <Circle
                   cx={c.cx + 10 * c.scale + tile}
                   cy={c.cy + 40 * c.scale}
                   r={64 * c.scale * c.underTaper}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(10,14,26,0.94)"
+                      : darkMode
                       ? deep
                         ? "rgba(26,36,48,0.82)"
                         : "rgba(38,50,64,0.76)"
@@ -946,7 +1253,9 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
                   cy={c.cy + 34 * c.scale}
                   r={40 * c.scale * c.underTaper}
                   color={
-                    darkMode
+                    st
+                      ? "rgba(14,20,36,0.92)"
+                      : darkMode
                       ? deep
                         ? "rgba(34,46,60,0.7)"
                         : "rgba(48,62,78,0.62)"
@@ -975,6 +1284,117 @@ export const CloudSmokeLayer = memo(function CloudSmokeLayer({
             )),
           )}
         </Group>
+        {/* Outer shell / rim — crisp silhouette; intracloud lightning is drawn *after* this so flashes stay visible. */}
+        <Group
+          blendMode="screen"
+          matrix={smokeMatrix}
+          opacity={cloudMassOpacity}
+        >
+          <BlurMask blur={cloudBlur} style="normal" />
+          {tileOffsets.map((tile) =>
+            clusters.map((c, i) => (
+              <Fragment key={`cc-shell-${tile}-${i}`}>
+                <Circle
+                  cx={c.cx + 8 * c.scale + tile}
+                  cy={c.cy + c.rimLift * c.scale}
+                  r={44 * c.scale}
+                  color={
+                    st
+                      ? "rgba(155, 182, 218, 0.52)"
+                      : darkMode
+                      ? deep
+                        ? "rgba(200,216,232,0.36)"
+                        : "rgba(244,250,255,0.44)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(168,188,210,0.52)"
+                          : "rgba(194,210,228,0.56)"
+                        : overcastDay
+                          ? "rgba(220,232,244,0.58)"
+                          : "rgba(255,255,255,0.64)"
+                  }
+                  opacity={
+                    st
+                      ? 0.38
+                      : darkMode
+                      ? deep
+                        ? 0.16
+                        : 0.2
+                      : heavyOvercast
+                        ? deep
+                          ? 0.22
+                          : 0.24
+                        : overcastDay
+                          ? 0.26
+                          : 0.3
+                  }
+                />
+                <Circle
+                  cx={c.cx + (68 + c.flankShift * 0.4) * c.scale + tile}
+                  cy={c.cy + 12 * c.scale}
+                  r={54 * c.scale}
+                  color={
+                    st
+                      ? "rgba(140, 168, 205, 0.38)"
+                      : darkMode
+                      ? deep
+                        ? "rgba(188,204,222,0.26)"
+                        : "rgba(236,244,252,0.3)"
+                      : heavyOvercast
+                        ? deep
+                          ? "rgba(152,174,198,0.34)"
+                          : "rgba(176,194,214,0.3)"
+                        : overcastDay
+                          ? "rgba(206,220,236,0.24)"
+                          : "rgba(236,244,252,0.2)"
+                  }
+                  opacity={
+                    st
+                      ? 0.26
+                      : darkMode
+                      ? deep
+                        ? 0.13
+                        : 0.11
+                      : heavyOvercast
+                        ? deep
+                          ? 0.14
+                          : 0.12
+                        : overcastDay
+                          ? 0.1
+                          : 0.09
+                  }
+                />
+              </Fragment>
+            )),
+          )}
+        </Group>
+        {intracloudLightning ? (
+          <Group matrix={smokeMatrix} blendMode="plus">
+            <BlurMask
+              blur={flashTier === "full" ? 20 : 11}
+              style="normal"
+            />
+            {tileOffsets.map((tile) =>
+              clusters.map((_c, i) => {
+                if (i >= INTRACLOUD_FLASH_SLOTS) {
+                  return null;
+                }
+                const pods = intracloudPods[i];
+                if (!pods?.length) {
+                  return null;
+                }
+                return (
+                  <IntracloudClusterTiles
+                    key={`ic-${tile}-${i}`}
+                    flashSv={icFlash[i]}
+                    pods={pods}
+                    tile={tile}
+                  />
+                );
+              }),
+            )}
+          </Group>
+        ) : null}
       </Canvas>
     </View>
   );
@@ -1071,30 +1491,6 @@ export const HeatMovingGradient = memo(function HeatMovingGradient({
 });
 
 const THUNDER_MS = 4800;
-
-/** Peak opacity in [t0,t1] with optional secondary flicker at t2 (short). Worklet-safe. */
-function flashPeak(t: number, t0: number, t1: number, peak: number): number {
-  "worklet";
-  if (t < t0 || t > t1) {
-    return 0;
-  }
-  const mid = (t0 + t1) * 0.5;
-  const half = (t1 - t0) * 0.5;
-  const u = 1 - Math.abs(t - mid) / half;
-  return Math.max(0, u) * peak;
-}
-
-/** Triangular fade window for bolt visibility. */
-function boltWindow(t: number, a: number, b: number, peak: number): number {
-  "worklet";
-  if (t < a || t > b) {
-    return 0;
-  }
-  const mid = (a + b) * 0.5;
-  const half = (b - a) * 0.5;
-  const u = 1 - Math.abs(t - mid) / half;
-  return Math.max(0, u) * peak;
-}
 
 export const ThunderLightningLayer = memo(function ThunderLightningLayer() {
   const { width, height } = useWindowDimensions();

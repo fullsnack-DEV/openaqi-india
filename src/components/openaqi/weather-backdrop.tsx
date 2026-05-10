@@ -170,6 +170,16 @@ export function WeatherBackdrop({
   const isNight = useIsNight(latitude, longitude);
   const previewMode = useAtmospherePreviewStore((s) => s.mode);
   const thunderMode = atmosphere.showThunder;
+  const lightningPreview = previewMode === "lightning";
+  /** Thunder chip: rain + subtle intracloud only (no fork bolt). */
+  const thunderMutedPreview = previewMode === "thunder";
+  const thunderstormPreview = previewMode === "thunderstorm";
+  /** Same sheet clouds + intracloud streaks for Lightning / Thunder / Thunderstorm previews. */
+  const sheetLightningLook =
+    lightningPreview || thunderMutedPreview || thunderstormPreview;
+  /** Fork + sky flash: not the muted Thunder-only chip (that chip is sheet-only). */
+  const showForkLightning =
+    lightningPreview || (thunderMode && !thunderMutedPreview);
   const cloudyDarkMode =
     previewMode === "cloudy-dark" ||
     (previewMode === "auto" && atmosphere.cloudDeck === "dark");
@@ -182,41 +192,72 @@ export function WeatherBackdrop({
       atmosphere.cloudDeck === "default" &&
       condition === "haze");
   const overcastDay = condition === "haze" && cloudyPreviewMode && !isNight;
-  const heavyOvercastDay = condition === "haze" && cloudyPlusMode && !isNight;
+  const heavyOvercastDay =
+    condition === "haze" &&
+    (lightningPreview || (!isNight && cloudyPlusMode));
   const cloudyDarkDay = condition === "haze" && cloudyDarkMode && !isNight;
+
+  const sheetThunderActive =
+    lightningPreview ||
+    (condition === "haze" &&
+      (cloudyPreviewMode ||
+        cloudyPlusMode ||
+        cloudyDarkMode ||
+        heavyOvercastDay ||
+        cloudyDarkDay)) ||
+    (condition === "rain" && thunderMode);
+
+  const stormThunderSky =
+    sheetThunderActive && (!isNight || sheetLightningLook);
+
   const wash = useMemo((): [string, string, string, string] =>
-    thunderMode && !isNight
+    sheetLightningLook && !isNight
+      ? [
+          "rgba(118, 158, 198, 0.36)",
+          "rgba(86, 126, 168, 0.4)",
+          "rgba(36, 72, 104, 0.46)",
+          "rgba(14, 38, 56, 0.58)",
+        ]
+      : sheetLightningLook && isNight
         ? [
-            "rgba(62, 92, 124, 0.34)",
-            "rgba(44, 74, 106, 0.4)",
-            "rgba(14, 42, 68, 0.48)",
-            "rgba(6, 17, 22, 0.78)",
+            "rgba(38, 52, 72, 0.44)",
+            "rgba(24, 36, 56, 0.42)",
+            "rgba(14, 26, 44, 0.5)",
+            "rgba(6, 14, 28, 0.78)",
+          ]
+        : thunderMode && !isNight
+        ? [
+            "rgba(58, 88, 118, 0.34)",
+            "rgba(40, 72, 102, 0.42)",
+            "rgba(12, 40, 64, 0.52)",
+            "rgba(6, 22, 36, 0.82)",
           ]
         : cloudyDarkDay
           ? [
-              "rgba(52, 74, 102, 0.38)",
-              "rgba(36, 56, 82, 0.42)",
-              "rgba(10, 34, 56, 0.5)",
-              "rgba(6, 17, 22, 0.76)",
+              "rgba(48, 72, 100, 0.38)",
+              "rgba(32, 54, 82, 0.42)",
+              "rgba(12, 32, 56, 0.52)",
+              "rgba(6, 18, 34, 0.8)",
             ]
           : heavyOvercastDay
             ? [
-                "rgba(68, 98, 132, 0.38)",
-                "rgba(50, 78, 108, 0.42)",
-                "rgba(14, 46, 74, 0.5)",
-                "rgba(6, 17, 22, 0.76)",
+                "rgba(64, 94, 128, 0.38)",
+                "rgba(44, 74, 104, 0.42)",
+                "rgba(18, 48, 76, 0.52)",
+                "rgba(8, 22, 38, 0.8)",
               ]
             : overcastDay
               ? [
-                  "rgba(114, 146, 176, 0.26)",
-                  "rgba(88, 122, 154, 0.28)",
-                  "rgba(26, 68, 100, 0.34)",
-                  "rgba(6, 17, 22, 0.62)",
+                  "rgba(108, 140, 172, 0.26)",
+                  "rgba(80, 114, 148, 0.3)",
+                  "rgba(28, 64, 96, 0.38)",
+                  "rgba(10, 28, 44, 0.66)",
                 ]
               : washGradient(condition, isNight),
     [
       condition,
       isNight,
+      sheetLightningLook,
       overcastDay,
       heavyOvercastDay,
       thunderMode,
@@ -224,25 +265,63 @@ export function WeatherBackdrop({
     ],
   );
   const bottomShade = useMemo<[string, string, string]>(() => {
+    if (sheetLightningLook) {
+      if (!isNight) {
+        return [
+          "rgba(10,22,36,0.1)",
+          "rgba(12,34,52,0.22)",
+          "rgba(6,22,40,0.52)",
+        ];
+      }
+      return [
+        "rgba(8,16,28,0.14)",
+        "rgba(8,22,38,0.28)",
+        "rgba(4,14,28,0.62)",
+      ];
+    }
     if (condition === "haze") {
       if (heavyOvercastDay) {
-        return ["rgba(6,17,22,0.14)", "rgba(6,17,22,0.34)", "rgba(6,17,22,0.76)"];
+        return [
+          "rgba(8,20,32,0.14)",
+          "rgba(10,30,46,0.38)",
+          "rgba(4,18,34,0.82)",
+        ];
       }
       if (cloudyDarkDay) {
-        return ["rgba(6,17,22,0.12)", "rgba(6,17,22,0.30)", "rgba(6,17,22,0.74)"];
+        return [
+          "rgba(6,18,30,0.14)",
+          "rgba(8,26,40,0.34)",
+          "rgba(4,16,30,0.8)",
+        ];
       }
       if (overcastDay) {
-        return ["rgba(6,17,22,0.06)", "rgba(6,17,22,0.18)", "rgba(6,17,22,0.56)"];
+        return [
+          "rgba(6,18,28,0.1)",
+          "rgba(8,26,40,0.24)",
+          "rgba(5,20,36,0.62)",
+        ];
       }
       return isNight
-        ? ["rgba(6,17,22,0)", "rgba(6,17,22,0.1)", "rgba(6,17,22,0.62)"]
-        : ["rgba(6,17,22,0)", "rgba(6,17,22,0.06)", "rgba(6,17,22,0.44)"];
+        ? ["rgba(4,14,24,0)", "rgba(6,18,30,0.14)", "rgba(4,14,26,0.66)"]
+        : ["rgba(6,20,30,0.04)", "rgba(8,26,38,0.14)", "rgba(5,22,36,0.52)"];
     }
     if (condition === "rain" && thunderMode) {
-      return ["rgba(6,17,22,0.1)", "rgba(6,17,22,0.28)", "rgba(6,17,22,0.74)"];
+      return [
+        "rgba(6,18,28,0.12)",
+        "rgba(8,26,40,0.32)",
+        "rgba(4,18,32,0.78)",
+      ];
     }
-    return ["rgba(6,17,22,0)", "rgba(6,17,22,0.16)", "#061116"];
-  }, [condition, isNight, overcastDay, heavyOvercastDay, thunderMode, cloudyDarkDay]);
+    return ["rgba(5,16,26,0)", "rgba(6,22,34,0.2)", "rgba(4,16,28,0.88)"];
+  }, [
+    condition,
+    isNight,
+    sheetLightningLook,
+    overcastDay,
+    heavyOvercastDay,
+    thunderMode,
+    cloudyDarkDay,
+  ]);
   const palette = useMemo(
     () =>
       buildAtmospherePalette(condition, aqiCategory, tempCelsius, {
@@ -274,8 +353,8 @@ export function WeatherBackdrop({
           end={SKY_GRADIENT_AXIS.end}
           style={StyleSheet.absoluteFill}
         />
-        {/* Lightning + rain draw first; clouds render on top so both read as coming from under the cloud deck. */}
-        {thunderMode ? <ThunderLightningLayer /> : null}
+        {/* Fork lightning + sky flash — Thunder preview uses intracloud sheet only. */}
+        {showForkLightning ? <ThunderLightningLayer /> : null}
         <LinearGradient
           colors={bottomShade}
           locations={[0, 0.55, 1]}
@@ -289,30 +368,48 @@ export function WeatherBackdrop({
           rainScrollMs={rainScrollMs}
           rainVisualWeight={atmosphere.rainVisualWeight}
         />
-        {condition === "haze" || thunderMode || condition === "rain" ? (
+        {condition === "haze" ||
+        thunderMode ||
+        condition === "rain" ||
+        sheetLightningLook ? (
           <CloudSmokeLayer
             darkMode={isNight || cloudyDarkMode || thunderMode}
             densityBoost={
-              thunderMode
-                ? 1.38
-                : condition === "rain" && !thunderMode
-                  ? 1.14
-                  : cloudyDarkMode
-                    ? 1.2
-                    : cloudyPlusMode
-                      ? 1.34
-                      : cloudyPreviewMode
-                        ? 1.12
-                        : 1
+              lightningPreview
+                ? 1.78
+                : thunderstormPreview
+                  ? 1.72
+                  : thunderMutedPreview
+                  ? 1.48
+                  : thunderMode
+                    ? 1.38
+                    : condition === "rain" && !thunderMode
+                      ? 1.14
+                      : cloudyDarkMode
+                        ? 1.2
+                        : cloudyPlusMode
+                          ? 1.34
+                          : cloudyPreviewMode
+                            ? 1.12
+                            : 1
             }
             deckTint={
-              (cloudyDarkMode || cloudyPlusMode) &&
-              (condition === "haze" || thunderMode || condition === "rain")
+              sheetLightningLook
                 ? "deep"
-                : "normal"
+                : (cloudyDarkMode || cloudyPlusMode) &&
+                    (condition === "haze" || thunderMode || condition === "rain")
+                  ? "deep"
+                  : "normal"
             }
+            dramaticStorm={stormThunderSky}
+            intracloudFlashStrength={
+              thunderMutedPreview ? ("subtle" as const) : ("full" as const)
+            }
+            intracloudLightning={sheetLightningLook}
             overcastDay={overcastDay}
-            heavyOvercast={heavyOvercastDay || thunderMode}
+            heavyOvercast={
+              heavyOvercastDay || thunderMode || sheetLightningLook
+            }
           />
         ) : null}
         {children}

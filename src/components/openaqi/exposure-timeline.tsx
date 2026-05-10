@@ -1,4 +1,4 @@
-import { StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText } from "./app-text";
 
@@ -34,7 +34,12 @@ export function MiniExposureSummary({ segments }: ExposureTimelineProps) {
         </AppText>
       </View>
       {total > 0 ? (
-        <View style={styles.chipRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chipScroll}
+          contentContainerStyle={styles.chipRowScroll}
+        >
           {TIER_ORDER.map((label) => {
             const seg = segments.find((s) => s.label === label);
             if (!seg || seg.minutes <= 0) {
@@ -63,7 +68,7 @@ export function MiniExposureSummary({ segments }: ExposureTimelineProps) {
               </View>
             );
           })}
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -145,10 +150,16 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: "right",
   },
-  chipRow: {
+  chipScroll: {
+    flexGrow: 0,
+    width: "100%",
+  },
+  chipRowScroll: {
+    alignItems: "center",
     flexDirection: "row",
-    flexWrap: "wrap",
+    flexGrow: 1,
     gap: 8,
+    paddingRight: 8,
   },
   chip: {
     alignItems: "center",
